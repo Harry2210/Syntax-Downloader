@@ -18,7 +18,7 @@ export class SpeedGraph {
     this.gridColor = options.gridColor || 'rgba(255,255,255,0.06)';
     this.labelColor = options.labelColor || '#606070';
     this.textColor = options.textColor || '#ffffff';
-    this.padding = { top: 28, right: 12, bottom: 22, left: 48 };
+    this.padding = options.padding || { top: 28, right: 12, bottom: 22, left: 48 };
     this._raf = null;
     this._running = false;
     this._peak = 0;

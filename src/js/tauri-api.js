@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 
 function subscribe(eventName, callback) {
@@ -66,6 +67,7 @@ export const appAPI = {
   onDownloadCancelled: (callback) => subscribe('download:cancelled', callback),
   onNewDownload: (callback) => subscribe('download:new', callback),
   onSpeedUpdate: (callback) => subscribe('speed:update', callback),
+  onClipboardUrl: (callback) => subscribe('clipboard:url', callback),
   setClipboardMonitoring: (enabled) => invoke('set_clipboard_monitoring', { enabled }),
   getSystemInfo: () => invoke('get_system_info'),
   verifyFileHash: (filePath, algorithm) => invoke('verify_file_hash', { filePath, algorithm }),
@@ -80,5 +82,7 @@ export const appAPI = {
   openExtensionFolder: () => invoke('open_extension_folder'),
   openExtensionStore: (url) => invoke('open_external', { url }),
   checkForUpdates: () => invoke('check_for_updates'),
-  openExternal: (url) => invoke('open_external', { url })
+  openExternal: (url) => invoke('open_external', { url }),
+  quitApp: () => invoke('quit_app'),
+  closeWindow: () => getCurrentWindow().close()
 };

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use uuid::Uuid;
 
@@ -456,7 +456,8 @@ fn default_settings() -> Value {
         "maxSegments": 8,
         "speedLimit": 0,
         "clipboardMonitoring": true,
-        "theme": "dark",
+        "organizeByCategory": true,
+        "theme": "light",
         "startMinimized": false,
         "startWithWindows": false,
         "closeToTray": true,
@@ -604,6 +605,102 @@ fn emit<T: Serialize>(app: &AppHandle, name: &str, payload: &T) {
     }
 }
 
+fn clipboard_download_url(text: &str) -> Option<String> {
+    let value = text.trim();
+    if value.is_empty() || value.len() > 4096 {
+        return None;
+    }
+    if value.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(value).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return None;
+    }
+    Some(parsed.to_string())
+}
+
+fn url_filename(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| {
+            parsed
+                .path_segments()
+                .and_then(Iterator::last)
+                .filter(|value| !value.is_empty())
+                .map(percent_decode)
+        })
+        .unwrap_or_else(|| "download".to_string())
+}
+
+/// Polls the Windows clipboard for http(s) links. This is what gives the app
+/// IDM's "copy a link and the Download File Info dialog appears" behavior.
+fn start_clipboard_monitor(app: AppHandle, backend: Backend) {
+    thread::spawn(move || {
+        let mut clipboard = match arboard::Clipboard::new() {
+            Ok(clipboard) => clipboard,
+            Err(error) => {
+                eprintln!("Could not start clipboard monitoring: {error}");
+                return;
+            }
+        };
+        // Seed with the current clipboard so launching the app never opens a
+        // dialog for something the user copied earlier.
+        let mut last_seen = clipboard.get_text().ok();
+        loop {
+            thread::sleep(Duration::from_millis(700));
+            let text = match clipboard.get_text() {
+                Ok(text) => text,
+                Err(_) => continue,
+            };
+            if last_seen.as_deref() == Some(text.as_str()) {
+                continue;
+            }
+            last_seen = Some(text.clone());
+
+            let enabled = backend
+                .0
+                .settings
+                .lock()
+                .map(|settings| {
+                    settings
+                        .get("clipboardMonitoring")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+                })
+                .unwrap_or(false);
+            if !enabled {
+                continue;
+            }
+            let Some(url) = clipboard_download_url(&text) else {
+                continue;
+            };
+            let already_known = backend
+                .0
+                .downloads
+                .lock()
+                .map(|downloads| downloads.iter().any(|download| download.url == url))
+                .unwrap_or(true);
+            if already_known {
+                continue;
+            }
+
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            eprintln!("Clipboard download link detected: {url}");
+            emit(
+                &app,
+                "clipboard:url",
+                &json!({"url": url, "filename": url_filename(&url)}),
+            );
+        }
+    });
+}
+
+
 fn sanitize_filename(filename: &str) -> String {
     let cleaned: String = filename
         .chars()
@@ -668,6 +765,22 @@ fn category_for(filename: &str) -> String {
         _ => "Other",
     }
     .to_string()
+}
+
+fn category_subfolder(settings: &Value, category: &str) -> Option<String> {
+    settings
+        .get("categories")
+        .and_then(Value::as_object)
+        .and_then(|categories| {
+            categories.values().find(|entry| {
+                entry.get("name").and_then(Value::as_str) == Some(category)
+            })
+        })
+        .and_then(|entry| entry.get("dir"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 fn allocate_segments(total_size: u64, max_segments: usize) -> Vec<Segment> {
@@ -2712,10 +2825,30 @@ fn create_download(
         .get("downloadDir")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let save_dir = save_dir
+    let derived_category = category_for(&name);
+    let category = if derived_category == "Other" && stream {
+        "Videos".to_string()
+    } else {
+        derived_category
+    };
+    let mut save_dir = save_dir
         .filter(|value| !value.trim().is_empty())
         .or(configured_dir)
         .unwrap_or_else(|| default_download_dir().to_string_lossy().to_string());
+    if settings
+        .get("organizeByCategory")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+        && let Some(folder) = category_subfolder(&settings, &category)
+    {
+        let already_inside = Path::new(&save_dir)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value.eq_ignore_ascii_case(&folder));
+        if !already_inside {
+            save_dir = Path::new(&save_dir).join(folder).to_string_lossy().to_string();
+        }
+    }
     let default_max_segments = settings
         .get("maxSegments")
         .and_then(Value::as_u64)
@@ -2745,13 +2878,6 @@ fn create_download(
         ("queued", "Queued")
     } else {
         ("paused", "Ready to start")
-    };
-
-    let derived_category = category_for(&name);
-    let category = if derived_category == "Other" && stream {
-        "Videos".to_string()
-    } else {
-        derived_category
     };
 
     let download = Download {
@@ -3437,6 +3563,11 @@ fn open_external(url: String) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let result = Command::new("xdg-open").arg(&url).spawn();
     result.map(|_| ()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 fn parse_version_numbers(v: &str) -> Vec<u64> {
@@ -4156,8 +4287,11 @@ pub fn run() {
 
             // Build system tray menu and tray icon.
             let open_i = MenuItem::with_id(app, "open", "Open Syntax Downloader", true, None::<&str>)?;
-            let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_i, &quit_i])?;
+            let resume_i = MenuItem::with_id(app, "resume-all", "Start All Downloads", true, None::<&str>)?;
+            let pause_i = MenuItem::with_id(app, "pause-all", "Stop All Downloads", true, None::<&str>)?;
+            let separator = PredefinedMenuItem::separator(app)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Exit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_i, &resume_i, &pause_i, &separator, &quit_i])?;
 
             let tray_handle = app.handle().clone();
             let mut tray_builder = TrayIconBuilder::new()
@@ -4170,6 +4304,18 @@ pub fn run() {
                                 let _ = window.show();
                                 let _ = window.unminimize();
                                 let _ = window.set_focus();
+                            }
+                        }
+                        "resume-all" => {
+                            let backend = app.state::<Backend>();
+                            if let Err(error) = resume_all(app.clone(), backend) {
+                                eprintln!("Could not start all downloads from the tray: {error}");
+                            }
+                        }
+                        "pause-all" => {
+                            let backend = app.state::<Backend>();
+                            if let Err(error) = pause_all(app.clone(), backend) {
+                                eprintln!("Could not stop all downloads from the tray: {error}");
                             }
                         }
                         "quit" => {
@@ -4210,6 +4356,7 @@ pub fn run() {
             }
             restore_scheduled_downloads(&app_handle, &backend);
             start_next_queued(&app_handle, &backend);
+            start_clipboard_monitor(app.handle().clone(), backend.clone());
             start_bandwidth_scheduler(app_handle, backend.clone());
             app.manage(backend);
 
@@ -4256,6 +4403,7 @@ pub fn run() {
             download_extension,
             open_extension_folder,
             open_external,
+            quit_app,
             check_for_updates
         ])
         .run(tauri::generate_context!())
@@ -4273,7 +4421,7 @@ mod tests {
         progress_event_due,
         read_extension_request, requires_media_extractor, retry_delay, sanitize_filename,
         should_reset_resume, valid_extension_request, valid_media_executable, wait_before_retry,
-        is_version_newer,
+        is_version_newer, category_subfolder, clipboard_download_url, url_filename,
     };
     use chrono::{Local, TimeZone};
     use serde_json::{Value, json};
@@ -4284,6 +4432,44 @@ mod tests {
     use std::sync::atomic::{AtomicU8, Ordering};
     use std::thread;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn clipboard_monitor_accepts_only_single_http_urls() {
+        assert_eq!(
+            clipboard_download_url("  https://example.com/file.zip  ").as_deref(),
+            Some("https://example.com/file.zip")
+        );
+        assert_eq!(
+            clipboard_download_url("http://example.com/a?b=1").as_deref(),
+            Some("http://example.com/a?b=1")
+        );
+        assert!(clipboard_download_url("not a url").is_none());
+        assert!(clipboard_download_url("file:///C:/x.zip").is_none());
+        assert!(clipboard_download_url("https://example.com/a b").is_none());
+        assert!(clipboard_download_url("https://example.com/\nhttps://example.org/").is_none());
+    }
+
+    #[test]
+    fn category_subfolders_come_from_the_category_settings() {
+        let settings = json!({
+            "categories": {
+                "video": {"name": "Videos", "dir": "Videos"},
+                "other": {"name": "Other", "dir": "Other"}
+            }
+        });
+        assert_eq!(category_subfolder(&settings, "Videos").as_deref(), Some("Videos"));
+        assert_eq!(category_subfolder(&settings, "Other").as_deref(), Some("Other"));
+        assert!(category_subfolder(&settings, "Missing").is_none());
+    }
+
+    #[test]
+    fn url_filenames_are_decoded_from_the_last_path_segment() {
+        assert_eq!(
+            url_filename("https://example.com/a/b/My%20File.zip?x=1"),
+            "My File.zip"
+        );
+        assert_eq!(url_filename("https://example.com/"), "download");
+    }
 
     #[test]
     fn version_comparison_detects_newer_releases() {

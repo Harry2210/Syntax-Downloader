@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "description": "Syntax Downloader - Advanced Download Manager for Windows",
   "scripts": {
-    "start": "tauri dev --target x86_64-pc-windows-msvc",
+    "start": "tauri dev",
     "dev:ui": "vite --host 127.0.0.1",
     "build:ui": "vite build",
-    "tauri:dev": "tauri dev --target x86_64-pc-windows-msvc",
-    "tauri:build": "tauri build --target x86_64-pc-windows-msvc",
-    "test": "cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc"
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "test": "cargo test --manifest-path src-tauri/Cargo.toml --lib"
   },
   "author": "Syntax Downloader",
   "license": "MIT",

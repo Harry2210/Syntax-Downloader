@@ -24,7 +24,7 @@ export class NotificationManager {
     if (!message || !this.enabled) return null;
 
     // Deduplication: prevent stacking identical notifications
-    const active = Array.from(this._wrapper.querySelectorAll('.toast-item:not(.toast-exit)'));
+    const active = Array.from(this._wrapper.querySelectorAll('.toast:not(.toast-exit)'));
     const duplicate = active.find(t => t.querySelector('.toast-message')?.textContent === message);
     if (duplicate) {
       if (duplicate.dataset.timer) {

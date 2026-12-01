@@ -1,0 +1,26 @@
+# WinGet Manifest (Combined Singleton / Version 2.0.0)
+PackageIdentifier: HariomP0011.SyntaxDownloader
+PackageVersion: 2.0.0
+PackageLocale: en-US
+Publisher: Harry2210
+PublisherUrl: https://github.com/hariomp0011/Syntax-downloader
+PackageName: Syntax Downloader
+PackageUrl: https://github.com/hariomp0011/Syntax-downloader
+License: MIT
+ShortDescription: Native C++20 / Win32 multi-segment download manager with browser extension auto-launch, FFmpeg MP3/MP4 media extraction, and speed limiting.
+Tags:
+  - download-manager
+  - idm
+  - youtube-dl
+  - ffmpeg
+Installers:
+  - Architecture: x64
+    Scope: user
+    InstallerType: nullsoft
+    InstallerUrl: https://github.com/hariomp0011/Syntax-downloader/releases/download/2.0.0/Syntax-Downloader-Setup-2.0.0.exe
+    InstallerSha256: 23D636CF72B4EFFA8FC42F1A939E74580AACE78E92F3F5662FE968F25ED58E8D
+    InstallerSwitches:
+      Silent: /S
+ManifestType: singleton
+ManifestVersion: 1.6.0
+

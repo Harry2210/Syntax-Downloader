@@ -10,59 +10,72 @@
   z-index: 2147483647;
   display: inline-flex;
   align-items: center;
-  background: rgba(14, 18, 27, 0.95);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(0, 212, 255, 0.45);
-  border-radius: 24px;
-  box-shadow:
-    0 6px 24px rgba(0, 0, 0, 0.6),
-    0 0 20px rgba(0, 212, 255, 0.35);
+  background: linear-gradient(#ffffff, #e6edf8);
+  border: 1px solid #316ac5;
+  border-radius: 3px;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.35);
   cursor: pointer;
-  color: #ffffff;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  color: #0a246a;
+  font-family: Tahoma, "Segoe UI", Arial, sans-serif;
   user-select: none;
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
   pointer-events: auto;
-  animation: sdl-grabber-appear 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: sdl-grabber-appear 0.18s ease;
 }
 
 .sdl-video-grabber:hover {
-  transform: translateY(-2px) scale(1.03);
-  border-color: #00d4ff;
-  box-shadow:
-    0 8px 30px rgba(0, 0, 0, 0.7),
-    0 0 25px rgba(0, 212, 255, 0.55);
+  background: linear-gradient(#ffffff, #d9e6fa);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+}
+
+.sdl-video-grabber:active {
+  background: #d3e1f7;
 }
 
 .sdl-video-grabber-content {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
+  gap: 6px;
+  padding: 4px 9px;
 }
 
 .sdl-video-grabber-icon {
-  font-size: 14px;
+  font-size: 12px;
   line-height: 1;
 }
 
 .sdl-video-grabber-text {
-  font-size: 12px;
-  font-weight: 600;
-  color: #f4f4f5;
-  letter-spacing: 0.3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #0a246a;
   white-space: nowrap;
+}
+
+.sdl-video-grabber-audio {
+  margin: 0;
+  padding: 4px 7px;
+  border: none;
+  border-left: 1px solid #9db8e2;
+  background: linear-gradient(#f8fbff, #dce8fa);
+  color: #0a246a;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sdl-video-grabber-audio:hover {
+  background: #cde0fb;
 }
 
 @keyframes sdl-grabber-appear {
   from {
     opacity: 0;
-    transform: translateY(-8px) scale(0.9);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
@@ -70,30 +83,29 @@
 
 .sdl-app-offline-popup {
   position: fixed !important;
-  top: 24px !important;
-  right: 24px !important;
+  top: 18px !important;
+  right: 18px !important;
   z-index: 2147483647 !important;
   display: flex !important;
   align-items: center !important;
-  gap: 14px !important;
-  padding: 12px 18px !important;
-  background: rgba(22, 10, 16, 0.96) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
-  border: 1px solid rgba(239, 68, 68, 0.5) !important;
-  border-radius: 12px !important;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.7), 0 0 20px rgba(239, 68, 68, 0.28) !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
-  color: #ffffff !important;
+  gap: 10px !important;
+  padding: 8px 10px !important;
+  background: #f0f0f0 !important;
+  border: 1px solid #8a8a8a !important;
+  border-left: 4px solid #c62828 !important;
+  border-radius: 2px !important;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35) !important;
+  font-family: Tahoma, "Segoe UI", Arial, sans-serif !important;
+  color: #1a1a1a !important;
   pointer-events: auto !important;
   user-select: none !important;
-  animation: sdl-popup-slide-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-  max-width: 440px !important;
+  animation: sdl-popup-slide-in 0.2s ease forwards !important;
+  max-width: 400px !important;
   box-sizing: border-box !important;
 }
 
 .sdl-app-offline-popup.closing {
-  animation: sdl-popup-slide-out 0.25s ease forwards !important;
+  animation: sdl-popup-slide-out 0.18s ease forwards !important;
 }
 
 .sdl-app-offline-icon {
@@ -101,24 +113,23 @@
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  width: 24px !important;
-  height: 24px !important;
+  width: 22px !important;
+  height: 22px !important;
 }
 
 .sdl-app-offline-body {
   display: flex !important;
   flex-direction: column !important;
-  gap: 2px !important;
+  gap: 1px !important;
 }
 
 .sdl-app-offline-title {
   margin: 0 !important;
   padding: 0 !important;
-  font-size: 13px !important;
+  font-size: 12px !important;
   font-weight: 700 !important;
-  color: #ef4444 !important;
+  color: #b00000 !important;
   line-height: 1.3 !important;
-  letter-spacing: 0.2px !important;
 }
 
 .sdl-app-offline-subtitle {
@@ -126,7 +137,7 @@
   padding: 0 !important;
   font-size: 11px !important;
   font-weight: 400 !important;
-  color: #94a3b8 !important;
+  color: #4a4a4a !important;
   line-height: 1.3 !important;
 }
 
@@ -134,39 +145,36 @@
   flex-shrink: 0 !important;
   background: none !important;
   border: none !important;
-  color: #64748b !important;
+  color: #6a6a6a !important;
   cursor: pointer !important;
-  padding: 4px !important;
-  margin-left: 8px !important;
-  font-size: 18px !important;
+  padding: 2px 4px !important;
+  margin-left: 4px !important;
+  font-size: 16px !important;
   line-height: 1 !important;
-  border-radius: 4px !important;
-  transition: color 0.15s, background-color 0.15s !important;
 }
 
 .sdl-app-offline-close:hover {
-  color: #ffffff !important;
-  background: rgba(255, 255, 255, 0.1) !important;
+  color: #1a1a1a !important;
 }
 
 @keyframes sdl-popup-slide-in {
   from {
     opacity: 0;
-    transform: translateY(-20px) scale(0.95);
+    transform: translateY(-12px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes sdl-popup-slide-out {
   from {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
   to {
     opacity: 0;
-    transform: translateY(-20px) scale(0.95);
+    transform: translateY(-12px);
   }
 }

@@ -8,9 +8,9 @@
 </head>
 <body>
   <header class="popup-header">
-    <div>
+    <div class="brand">
       <h1>Syntax Downloader</h1>
-      <p class="popup-subtitle">Accelerated browser downloads</p>
+      <p class="popup-subtitle" id="headerSubtitle">Native C++ download accelerator</p>
     </div>
     <div class="connection-status" role="status" aria-live="polite">
       <span class="status-dot" id="statusDot"></span>
@@ -29,15 +29,62 @@
         spellcheck="false"
         required
       />
+      <select id="quickSegments" class="seg-select" title="Parallel connections">
+        <option value="">Auto</option>
+        <option value="8">8x</option>
+        <option value="16">16x</option>
+        <option value="32">32x</option>
+      </select>
       <button type="submit" class="primary-btn" id="quickDownloadBtn">Download</button>
     </form>
 
     <div class="action-row">
-      <button type="button" class="secondary-btn" id="scanPageBtn">Page Files</button>
+      <button type="button" class="secondary-btn" id="scanPageBtn">Find files</button>
       <button type="button" class="secondary-btn" id="openAppBtn">Open App</button>
+      <button type="button" class="secondary-btn" id="excludeSiteBtn" title="Toggle download interception for this site">Exclude site</button>
     </div>
 
-    <section class="settings" aria-label="Extension settings">
+    <p class="message" id="message" role="status" aria-live="polite"></p>
+
+    <section class="panel" id="filePicker" hidden>
+      <div class="panel-head">
+        <span class="panel-title" id="pickerTitle">Files on this page</span>
+        <button type="button" class="link-btn" id="selectAllFiles">Select all</button>
+      </div>
+      <div class="picker-toolbar">
+        <input type="text" id="pickerFilter" class="filter-input" placeholder="Filter files..." autocomplete="off" />
+        <div class="filter-chips" id="pickerCats">
+          <button type="button" class="chip active" data-cat="all">All</button>
+          <button type="button" class="chip" data-cat="video">Video</button>
+          <button type="button" class="chip" data-cat="audio">Audio</button>
+          <button type="button" class="chip" data-cat="archive">Archive</button>
+          <button type="button" class="chip" data-cat="document">Docs</button>
+        </div>
+      </div>
+      <div class="file-list" id="fileList"></div>
+      <button type="button" class="primary-btn panel-action" id="downloadSelectedBtn">
+        Download selected
+      </button>
+    </section>
+
+    <section class="panel" id="activePanel" hidden>
+      <div class="panel-head">
+        <span class="panel-title">Downloads <span class="panel-count" id="activeCount"></span></span>
+        <div class="panel-head-actions">
+          <button type="button" class="link-btn" id="resumeAllBtn">Start all</button>
+          <button type="button" class="link-btn" id="pauseAllBtn">Stop all</button>
+        </div>
+      </div>
+      <div class="dl-tabs" id="dlTabs">
+        <button type="button" class="dl-tab active" data-filter="active">Active</button>
+        <button type="button" class="dl-tab" data-filter="complete">Completed</button>
+        <button type="button" class="dl-tab" data-filter="all">All</button>
+      </div>
+      <div class="download-list" id="downloadList"></div>
+    </section>
+
+    <details class="settings" id="settingsPanel">
+      <summary>Settings</summary>
       <label class="setting-row">
         <span>Enable extension</span>
         <input type="checkbox" id="setEnabled" />
@@ -54,9 +101,23 @@
         <span>Alt+click link interception</span>
         <input type="checkbox" id="setAltClick" />
       </label>
-    </section>
-
-    <p class="message" id="message" role="status" aria-live="polite"></p>
+      <label class="setting-row">
+        <span>Speed profile</span>
+        <select id="setSpeedProfile" class="setting-select">
+          <option value="normal">Normal (8x)</option>
+          <option value="high">High (16x)</option>
+          <option value="turbo">Turbo (32x)</option>
+        </select>
+      </label>
+      <div class="setting-block">
+        <label class="setting-block-label" for="setExcludedDomains">Excluded domains (comma-separated)</label>
+        <input type="text" id="setExcludedDomains" class="setting-text-input" placeholder="e.g. example.com, internal.net" spellcheck="false" />
+      </div>
+      <div class="setting-block">
+        <label class="setting-block-label" for="setCatchTypes">Caught extensions (* for all)</label>
+        <input type="text" id="setCatchTypes" class="setting-text-input" placeholder=".zip, .mp4, .pdf, ..." spellcheck="false" />
+      </div>
+    </details>
   </main>
 
   <script src="popup.js"></script>

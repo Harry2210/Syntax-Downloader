@@ -7,6 +7,9 @@ node_modules/
 dist/
 dist-ui/
 dist-unpacked/
+build/
+portable/
+installer/*.exe
 *.exe.blockmap
 /src-tauri/target/
 

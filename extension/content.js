@@ -22,6 +22,7 @@
   const DOWNLOADABLE_EXTS = [
     '.zip', '.exe', '.msi', '.dmg', '.iso', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz',
     '.mp4', '.mkv', '.avi', '.mp3', '.flac', '.webm', '.mov', '.m4a', '.wav', '.m4v',
+    '.m3u8', '.mpd',
     '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.apk', '.bin', '.deb', '.rpm'
   ];
 
@@ -248,17 +249,18 @@
 
     removeVideoGrabber();
 
-    const label = isAudio ? 'Download Audio' : 'Download Video';
+    const label = isAudio ? 'Download MP3' : 'Download MP4';
     const icon = isAudio ? '🎵' : '🎬';
 
     videoGrabberEl = document.createElement('div');
     videoGrabberEl.className = 'sdl-video-grabber';
     videoGrabberEl.dataset.targetVideo = src;
     videoGrabberEl.innerHTML = `
-      <div class="sdl-video-grabber-content">
+      <div class="sdl-video-grabber-content" data-grab-mode="default">
         <span class="sdl-video-grabber-icon">${icon}</span>
         <span class="sdl-video-grabber-text">${label}</span>
       </div>
+      ${isAudio ? '' : '<button type="button" class="sdl-video-grabber-audio" data-grab-mode="audio" title="Extract MP3 Audio">MP3</button>'}
     `;
 
     updateGrabberPosition(mediaEl);
@@ -267,14 +269,17 @@
       event.preventDefault();
       event.stopPropagation();
 
+      const audioBtn = event.target.closest('[data-grab-mode="audio"]');
+      const extractAudio = isAudio || !!audioBtn;
+
       let title = (document.title || 'media').replace(/[/\\?%*:|"<>]/g, '_').trim();
       title = title.replace(/\s*-\s*YouTube$/i, '').trim();
-      const extension = isAudio ? '.mp3' : '.mp4';
+      const extension = extractAudio ? '.mp3' : '.mp4';
       const cleanFilename = title.endsWith(extension) ? title : title + extension;
 
       const host = location.hostname.toLowerCase();
       const isStream =
-        host.includes('youtube.com') || host.includes('youtu.be') || src === location.href;
+        extractAudio || host.includes('youtube.com') || host.includes('youtu.be') || src === location.href;
 
       sendDownload(src, cleanFilename, { isStream, pageUrl: location.href });
       removeVideoGrabber();
@@ -384,19 +389,34 @@
     }
   }
 
+  function categorizeResource(url, filename, isStream, isAudio) {
+    if (isAudio) return 'audio';
+    if (isStream) return 'video';
+    const lower = `${filename || ''} ${url || ''}`.toLowerCase();
+    if (/\.(mp4|mkv|avi|mov|webm|m4v|flv|m3u8|mpd)(?:[?#]|$)/i.test(lower)) return 'video';
+    if (/\.(mp3|flac|wav|aac|ogg|m4a|wma)(?:[?#]|$)/i.test(lower)) return 'audio';
+    if (/\.(zip|rar|7z|tar|gz|bz2|xz|iso)(?:[?#]|$)/i.test(lower)) return 'archive';
+    if (/\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|epub)(?:[?#]|$)/i.test(lower)) return 'document';
+    if (/\.(exe|msi|dmg|deb|rpm|apk|bin)(?:[?#]|$)/i.test(lower)) return 'program';
+    return 'other';
+  }
+
   function scanPageResources() {
     const items = [];
     const seen = new Set();
 
-    const add = (url, filename, type, isStream = false) => {
+    const add = (url, filename, type, isStream = false, allowPage = false, isAudio = false) => {
       if (!url || !isHttpUrl(url)) return;
       const absolute = new URL(url, location.href).href;
-      if (seen.has(absolute) || absolute === location.href) return;
+      if (seen.has(absolute)) return;
+      if (!allowPage && absolute === location.href) return;
       seen.add(absolute);
+      const finalName = filename || filenameFromUrl(absolute);
       items.push({
         url: absolute,
-        filename: filename || filenameFromUrl(absolute),
+        filename: finalName,
         type,
+        category: categorizeResource(absolute, finalName, isStream, isAudio),
         isStream
       });
     };
@@ -405,11 +425,27 @@
       if (items.length >= 200) return;
       const isAudio = element.tagName.toLowerCase() === 'audio';
       const source = element.currentSrc || element.src || element.getAttribute('src');
-      if (!source || source.startsWith('blob:') || source.startsWith('data:')) return;
+      if (!source || source.startsWith('blob:') || source.startsWith('data:')) {
+        if (!isAudio && element.tagName.toLowerCase() === 'video') {
+          const rect = element.getBoundingClientRect();
+          if (rect.width >= 320 && rect.height >= 180) {
+            const title = (document.title || 'video').replace(/[/\\?%*:|"<>]/g, '_').trim();
+            add(location.href, `${title || 'video'}.mp4`, 'Streaming video', true, true, false);
+          }
+        }
+        return;
+      }
+      if (/\.(m3u8|mpd)(?:[?#]|$)/i.test(source)) {
+        add(source, filenameFromUrl(source), isAudio ? 'Audio stream' : 'Video stream', true, false, isAudio);
+        return;
+      }
       add(
         source,
         filenameFromUrl(source),
-        isAudio ? 'Audio' : 'Video'
+        isAudio ? 'Audio' : 'Video',
+        false,
+        false,
+        isAudio
       );
     });
 
@@ -419,8 +455,29 @@
       const hasDownloadAttribute = link.hasAttribute('download');
       if (!hasDownloadAttribute && !isDownloadableUrl(href)) return;
       const name = link.download || link.getAttribute('download') || filenameFromUrl(href);
-      add(href, name, hasDownloadAttribute ? 'File' : 'Archive / File');
+      const isStream = /\.(m3u8|mpd)(?:[?#]|$)/i.test(href);
+      add(
+        href,
+        name,
+        isStream ? 'Video stream' : (hasDownloadAttribute ? 'File' : 'Archive / File'),
+        isStream
+      );
     });
+
+    // Catch dynamically loaded HLS/DASH manifests and media/archive network requests
+    try {
+      const perfEntries = performance.getEntriesByType('resource') || [];
+      for (const entry of perfEntries) {
+        if (items.length >= 200) break;
+        const url = entry?.name;
+        if (!url || !isHttpUrl(url)) continue;
+        const isStream = /\.(m3u8|mpd)(?:[?#]|$)/i.test(url);
+        if (!isStream && !isDownloadableUrl(url)) continue;
+        add(url, filenameFromUrl(url), isStream ? 'Detected stream' : 'Detected resource', isStream);
+      }
+    } catch {
+      // Ignore restricted performance entries
+    }
 
     return items;
   }

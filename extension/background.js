@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
     '.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso',
     '.exe', '.msi', '.dmg', '.deb', '.rpm', '.apk', '.bin',
     '.mp4', '.mkv', '.avi', '.mov', '.flv', '.webm', '.m4v',
+    '.m3u8', '.mpd',
     '.mp3', '.flac', '.wav', '.aac', '.ogg', '.m4a',
     '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx'
   ]
@@ -28,6 +29,8 @@ const INTERCEPT_ID_TTL_MS = 60000;
 
 let appConnected = false;
 let activeDownloadCount = 0;
+let totalDownloadSpeed = 0;
+let appVersion = '';
 let launchPromise = null;
 
 const interceptedIds = new Map();
@@ -81,6 +84,8 @@ async function pingApp() {
       activeAppBase = 'http://127.0.0.1:36855';
       appConnected = true;
       activeDownloadCount = Number(data.activeDownloads) || 0;
+      totalDownloadSpeed = Number(data.totalSpeed) || 0;
+      appVersion = typeof data.version === 'string' ? data.version : '';
       updateBadge();
       return data;
     }
@@ -89,6 +94,8 @@ async function pingApp() {
   }
   appConnected = false;
   activeDownloadCount = 0;
+  totalDownloadSpeed = 0;
+  appVersion = '';
   updateBadge();
   return null;
 }
@@ -222,6 +229,8 @@ function isMimeAllowed(mime, catchFileTypes) {
   const checks = [
     [value.startsWith('video/'), ['.mp4', '.mkv', '.avi', '.mov', '.flv', '.webm', '.m4v']],
     [value.startsWith('audio/'), ['.mp3', '.flac', '.wav', '.aac', '.ogg', '.m4a']],
+    [value.includes('mpegurl'), ['.m3u8']],
+    [value.includes('dash+xml'), ['.mpd']],
     [value === 'application/pdf', ['.pdf']],
     [value.includes('zip'), ['.zip']],
     [value.includes('rar'), ['.rar']],
@@ -317,14 +326,20 @@ async function performSend(url, filename, referrer, options) {
   );
 
   try {
+    const isStreamingManifest = /\.(m3u8|mpd)(?:[?#]|$)/i.test(url);
+    let suggestedName = filename || '';
+    if (isStreamingManifest) {
+      const base = suggestedName.replace(/\.(m3u8|mpd)$/i, '') || filenameFromUrl(url).replace(/\.(m3u8|mpd)$/i, '');
+      suggestedName = `${base || 'video'}.mp4`;
+    }
     const payload = {
       url,
-      filename: filename || '',
+      filename: suggestedName,
       referrer: referrer || '',
       cookies: cookies || '',
       userAgent: navigator.userAgent,
       maxSegments,
-      isStream: !!options.isStream
+      isStream: !!options.isStream || isStreamingManifest
     };
 
     const res = await fetch(`${activeAppBase}/api/download`, {
@@ -540,6 +555,65 @@ function notifyActiveTabAppNotRunning() {
   });
 }
 
+/* ---------- HLS / DASH Stream Network Detector ---------- */
+
+const tabDetectedStreams = new Map();
+
+function recordDetectedStream(tabId, streamUrl, contentType = '') {
+  if (!Number.isInteger(tabId) || tabId < 0 || !/^https?:\/\//i.test(streamUrl)) return;
+  if (streamUrl.startsWith('http://127.0.0.1:36855')) return;
+  const ct = String(contentType || '').toLowerCase();
+  const isManifest = /\.(m3u8|mpd)(?:[?#]|$)/i.test(streamUrl) ||
+    ct.includes('mpegurl') || ct.includes('dash+xml');
+  const isMedia = /\.(mp4|webm|m4a|mp3)(?:[?#]|$)/i.test(streamUrl) ||
+    ct.startsWith('video/') || ct.startsWith('audio/');
+  if (!isManifest && !isMedia) return;
+
+  let map = tabDetectedStreams.get(tabId);
+  if (!map) {
+    map = new Map();
+    tabDetectedStreams.set(tabId, map);
+  }
+  if (map.size >= 40) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey) map.delete(oldestKey);
+  }
+  let name = filenameFromUrl(streamUrl);
+  if (isManifest && !/\.(mp4|m3u8|mpd)$/i.test(name)) name = `${name || 'stream'}.mp4`;
+  map.set(streamUrl, {
+    url: streamUrl,
+    filename: name,
+    category: ct.startsWith('audio/') || /\.(mp3|m4a)(?:[?#]|$)/i.test(streamUrl) ? 'Audio' : 'Stream',
+    isStream: true,
+    kind: isManifest ? 'HLS / DASH Stream' : 'Detected Media Stream',
+    ts: Date.now()
+  });
+}
+
+try {
+  chrome.webRequest.onResponseStarted.addListener(
+    (details) => {
+      if (details.tabId < 0) return;
+      const ctHeader = (details.responseHeaders || []).find(
+        (h) => String(h.name || '').toLowerCase() === 'content-type'
+      );
+      recordDetectedStream(details.tabId, details.url, ctHeader?.value || '');
+    },
+    { urls: ['<all_urls>'] },
+    ['responseHeaders']
+  );
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    tabDetectedStreams.delete(tabId);
+  });
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.status === 'loading' && changeInfo.url) {
+      tabDetectedStreams.delete(tabId);
+    }
+  });
+} catch {
+  // webRequest optional fallback
+}
+
 /* ---------- Context Menus ---------- */
 
 function setupContextMenus() {
@@ -548,6 +622,11 @@ function setupContextMenus() {
       id: 'sdl-download-link',
       title: 'Download with Syntax Downloader',
       contexts: ['link']
+    });
+    chrome.contextMenus.create({
+      id: 'sdl-download-mp3',
+      title: 'Download Audio (MP3) with Syntax Downloader',
+      contexts: ['link', 'video', 'audio', 'page']
     });
     chrome.contextMenus.create({
       id: 'sdl-download-all-links',
@@ -593,6 +672,18 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'sdl-download-link' && info.linkUrl) {
     const filename = filenameFromUrl(info.linkUrl);
     await sendToApp(info.linkUrl, filename, referrer);
+    return;
+  }
+
+  if (info.menuItemId === 'sdl-download-mp3') {
+    const targetUrl = info.linkUrl || info.srcUrl || tab?.url || '';
+    if (!targetUrl) return;
+    const baseTitle = (tab?.title || filenameFromUrl(targetUrl) || 'audio')
+      .replace(/[/\\?%*:|"<>]/g, '_')
+      .replace(/\s*-\s*YouTube$/i, '')
+      .trim();
+    const mp3Name = baseTitle.toLowerCase().endsWith('.mp3') ? baseTitle : `${baseTitle}.mp3`;
+    await sendToApp(targetUrl, mp3Name, referrer, { isStream: true, pageUrl: tab?.url || referrer });
     return;
   }
 
@@ -643,7 +734,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             message.referrer || '',
             {
               isStream: !!message.isStream,
-              pageUrl: message.pageUrl || message.url
+              pageUrl: message.pageUrl || message.url,
+              maxSegments: message.maxSegments
             }
           );
           sendResponse({
@@ -662,7 +754,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'GET_STATUS': {
           const status = await pingApp();
-          sendResponse({ connected: appConnected, status });
+          sendResponse({
+            connected: appConnected,
+            status,
+            totalSpeed: totalDownloadSpeed,
+            version: appVersion
+          });
           break;
         }
 
@@ -711,13 +808,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           break;
         }
 
+        case 'GET_DETECTED_STREAMS': {
+          const map = Number.isInteger(message.tabId) ? tabDetectedStreams.get(message.tabId) : null;
+          sendResponse({ streams: map ? [...map.values()] : [] });
+          break;
+        }
+
         case 'PAUSE_DOWNLOAD':
         case 'RESUME_DOWNLOAD':
+        case 'RETRY_DOWNLOAD':
         case 'CANCEL_DOWNLOAD': {
-          const endpoint = message.type.toLowerCase().replace('_download', '');
-          const res = await fetch(`${activeAppBase}/api/${endpoint}/${message.id}`, {
+          const action = message.type === 'RETRY_DOWNLOAD'
+            ? 'resume'
+            : message.type.toLowerCase().replace('_download', '');
+          const res = await fetch(`${activeAppBase}/api/${action}/${message.id}`, {
             method: 'POST'
           });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP error ${res.status}`);
+          void pingApp();
+          sendResponse({ ok: true, data });
+          break;
+        }
+
+        case 'PAUSE_ALL':
+        case 'RESUME_ALL': {
+          const endpoint = message.type === 'PAUSE_ALL' ? 'pause-all' : 'resume-all';
+          const res = await fetch(`${activeAppBase}/api/${endpoint}`, { method: 'POST' });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP error ${res.status}`);
           void pingApp();

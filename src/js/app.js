@@ -1,33 +1,40 @@
 /**
  * Syntax Downloader — Main Application Logic
- * Coordinates UI, Tauri API, real-time speed graph, notifications, and context menus.
+ * Classic download-manager interface: menu bar, toolbar, category tree,
+ * details list, speed graph, and IDM-style dialogs.
  */
 
 import { NotificationManager } from './components/notification.js';
 import { ContextMenu } from './components/context-menu.js';
+import { SpeedGraph } from './components/speed-graph.js';
 import { appAPI } from './tauri-api.js';
 
 window.appAPI = appAPI;
+
+const APP_VERSION = '1.0.0';
+const DEFAULT_UPDATE_FEED = 'https://gist.githubusercontent.com/Harry2210/d461b829673780c2340d6e54b85d51a9/raw/Syntax%2520downloader%2520version.json';
+const DESCRIPTION_STORAGE_KEY = 'sdl-descriptions';
 
 class SyntaxDownloaderApp {
   constructor() {
     this.downloads = new Map();
     this.currentView = 'all';
     this.currentSort = 'dateAdded';
+    this.sortDir = 'desc';
     this.searchQuery = '';
     this.settings = {};
-    this.theme = 'dark';
-    this.selectedDownloadId = null;
+    this.selectedIds = new Set();
     this.currentSpeed = 0;
     this.backendReady = false;
     this.filenameAuto = true;
+    this.descriptions = this._loadDescriptions();
+    this.latestUpdateInfo = null;
 
-    // Components
     this.notifications = null;
     this.contextMenu = null;
-
-    // DOM Elements Cache
+    this.speedGraph = null;
     this.dom = {};
+    this._speedTimer = null;
   }
 
   /* ─────────────────────────────────────────────────────────────
@@ -35,25 +42,20 @@ class SyntaxDownloaderApp {
      ───────────────────────────────────────────────────────────── */
   async init() {
     this._cacheDom();
-    this._initTheme();
+    this._initMenus();
     this._initComponents();
     this._bindEvents();
     this._setupTauriListeners();
 
-    // Load initial settings and downloads
     await this._loadSettings();
     await this._loadDownloads();
 
     this._updateSidebarBadges();
     this._updateStatusBar();
+    this._updateSortIndicators();
 
-    // Check for updates on startup if enabled (delayed so it never interferes with UI loading)
     if (this.settings?.autoCheckUpdates !== false) {
-      setTimeout(() => {
-        this._handleCheckUpdates(false).catch(() => {});
-      }, 2000);
-
-      // Periodically check for updates every 30 minutes while running
+      setTimeout(() => this._handleCheckUpdates(false).catch(() => {}), 2000);
       setInterval(() => {
         if (this.settings?.autoCheckUpdates !== false) {
           this._handleCheckUpdates(false).catch(() => {});
@@ -65,61 +67,55 @@ class SyntaxDownloaderApp {
   _cacheDom() {
     this.dom = {
       app: document.getElementById('app'),
-      themeOverlay: document.getElementById('themeOverlay'),
-      themeIcon: document.getElementById('themeIcon'),
-      sidebar: document.getElementById('sidebar'),
-      sidebarToggle: document.getElementById('sidebarToggle'),
-      sidebarItems: document.querySelectorAll('.sidebar-item'),
+      menubar: document.getElementById('menubar'),
+      treePanel: document.getElementById('treePanel'),
 
       // Toolbar
       tbBtnAdd: document.getElementById('tbBtnAdd'),
-      tbBtnResumeAll: document.getElementById('tbBtnResumeAll'),
-      tbBtnPauseAll: document.getElementById('tbBtnPauseAll'),
-      tbBtnCancelAll: document.getElementById('tbBtnCancelAll'),
+      tbBtnStartQueue: document.getElementById('tbBtnStartQueue'),
+      tbBtnStopQueue: document.getElementById('tbBtnStopQueue'),
+      tbBtnSchedule: document.getElementById('tbBtnSchedule'),
       tbBtnOpenFolder: document.getElementById('tbBtnOpenFolder'),
       tbBtnExtension: document.getElementById('tbBtnExtension'),
-      sidebarBtnExtension: document.getElementById('sidebarBtnExtension'),
-      tbBtnTheme: document.getElementById('tbBtnTheme'),
-      tbBtnSettings: document.getElementById('tbBtnSettings'),
+      tbBtnOptions: document.getElementById('tbBtnOptions'),
       searchInput: document.getElementById('searchInput'),
 
-      // View & List
-      viewTitle: document.getElementById('viewTitle'),
-      sortButtons: document.querySelectorAll('.sort-btn'),
+      // List
+      listHeader: document.getElementById('listHeader'),
+      sortCols: document.querySelectorAll('#listHeader .col[data-sort]'),
       downloadList: document.getElementById('downloadList'),
       emptyState: document.getElementById('downloadEmptyState'),
-      fabAdd: document.getElementById('fabAdd'),
 
-      // Status Bar
+      // Status / graph
       statusCurrentSpeed: document.getElementById('statusCurrentSpeed'),
       statusActiveCount: document.getElementById('statusActiveCount'),
+      statusQueuedCount: document.getElementById('statusQueuedCount'),
+      statusCompletedCount: document.getElementById('statusCompletedCount'),
+      statusTotalCount: document.getElementById('statusTotalCount'),
       statusTodayDownloaded: document.getElementById('statusTodayDownloaded'),
       statusConnectionText: document.getElementById('statusConnectionText'),
-      statusDotIndicator: document.getElementById('statusDotIndicator'),
+      statusVersion: document.getElementById('statusVersion'),
+      speedGraph: document.getElementById('speedGraph'),
+      bottomPanel: document.getElementById('bottomPanel'),
 
-      // Modals
+      // Add dialog
       modalAdd: document.getElementById('modalAdd'),
-      modalExtension: document.getElementById('modalExtension'),
-      modalSettings: document.getElementById('modalSettings'),
-      btnDownloadExtZip: document.getElementById('btnDownloadExtZip'),
-      btnOpenExtFolder: document.getElementById('btnOpenExtFolder'),
-
-      // Add Modal Inputs
       inputUrl: document.getElementById('inputUrl'),
+      inputSavePath: document.getElementById('inputSavePath'),
       inputFilename: document.getElementById('inputFilename'),
-      inputSaveDir: document.getElementById('inputSaveDir'),
+      inputDescription: document.getElementById('inputDescription'),
       inputSegments: document.getElementById('inputSegments'),
       valSegments: document.getElementById('valSegments'),
       inputSha256: document.getElementById('inputSha256'),
-      chkStartImmediate: document.getElementById('chkStartImmediate'),
       chkSchedule: document.getElementById('chkSchedule'),
       scheduleTimeWrap: document.getElementById('scheduleTimeWrap'),
       inputScheduleTime: document.getElementById('inputScheduleTime'),
-      btnBrowseDir: document.getElementById('btnBrowseDir'),
       btnPasteUrl: document.getElementById('btnPasteUrl'),
+      btnBrowseSaveAs: document.getElementById('btnBrowseSaveAs'),
       btnConfirmAdd: document.getElementById('btnConfirmAdd'),
 
-      // Settings Modal Inputs
+      // Options dialog
+      modalOptions: document.getElementById('modalOptions'),
       setDownloadDir: document.getElementById('setDownloadDir'),
       btnBrowseSettingsDir: document.getElementById('btnBrowseSettingsDir'),
       lblDefaultDir: document.getElementById('lblDefaultDir'),
@@ -128,6 +124,8 @@ class SyntaxDownloaderApp {
       valDefaultSegments: document.getElementById('valDefaultSegments'),
       setSpeedLimit: document.getElementById('setSpeedLimit'),
       setNotifications: document.getElementById('setNotifications'),
+      setClipboardMonitor: document.getElementById('setClipboardMonitor'),
+      setOrganizeByCategory: document.getElementById('setOrganizeByCategory'),
       setMinToTray: document.getElementById('setMinToTray'),
       setCloseToTray: document.getElementById('setCloseToTray'),
       setStartWithWindows: document.getElementById('setStartWithWindows'),
@@ -136,21 +134,38 @@ class SyntaxDownloaderApp {
       setAutoCheckUpdates: document.getElementById('setAutoCheckUpdates'),
       btnCheckUpdates: document.getElementById('btnCheckUpdates'),
       updateStatusText: document.getElementById('updateStatusText'),
+      btnExportHistory: document.getElementById('btnExportHistory'),
+      btnImportHistory: document.getElementById('btnImportHistory'),
+      btnSaveSettings: document.getElementById('btnSaveSettings'),
+      fileTypesList: document.getElementById('fileTypesList'),
+      optionsTabs: document.querySelectorAll('.options-tab'),
+      optionsPanels: document.querySelectorAll('.options-panel'),
+
+      // Extension dialog
+      modalExtension: document.getElementById('modalExtension'),
+      btnDownloadExtZip: document.getElementById('btnDownloadExtZip'),
+      btnOpenExtFolder: document.getElementById('btnOpenExtFolder'),
+
+      // Update dialog
       modalUpdateAvailable: document.getElementById('modalUpdateAvailable'),
       updateModalTitle: document.getElementById('updateModalTitle'),
       updateModalHeading: document.getElementById('updateModalHeading'),
       updateModalVersions: document.getElementById('updateModalVersions'),
       updateModalChangelog: document.getElementById('updateModalChangelog'),
       btnDownloadUpdate: document.getElementById('btnDownloadUpdate'),
-      btnExportHistory: document.getElementById('btnExportHistory'),
-      btnImportHistory: document.getElementById('btnImportHistory'),
-      btnSaveSettings: document.getElementById('btnSaveSettings'),
+
+      // About dialog
+      modalAbout: document.getElementById('modalAbout'),
+      aboutVersion: document.getElementById('aboutVersion'),
 
       // Badges
       badgeAll: document.getElementById('badgeAll'),
       badgeDownloading: document.getElementById('badgeDownloading'),
       badgeCompleted: document.getElementById('badgeCompleted'),
       badgeScheduled: document.getElementById('badgeScheduled'),
+      badgeMainQueue: document.getElementById('badgeMainQueue'),
+      badgeQueues: document.getElementById('badgeQueues'),
+      badgeCategories: document.getElementById('badgeCategories'),
       badgeVideos: document.getElementById('badgeVideos'),
       badgeMusic: document.getElementById('badgeMusic'),
       badgeDocuments: document.getElementById('badgeDocuments'),
@@ -164,210 +179,141 @@ class SyntaxDownloaderApp {
   _initComponents() {
     this.notifications = new NotificationManager(document.body);
     this.contextMenu = new ContextMenu(document.body);
-  }
 
-  /* ─────────────────────────────────────────────────────────────
-     THEME MANAGEMENT
-     ───────────────────────────────────────────────────────────── */
-  _initTheme() {
-    const saved = localStorage.getItem('sdl-theme') || 'dark';
-    this._setTheme(saved, false);
-  }
-
-  _setTheme(theme, animate = true) {
-    this.theme = theme;
-    localStorage.setItem('sdl-theme', theme);
-
-    if (animate && this.dom.themeOverlay) {
-      this.dom.themeOverlay.classList.add('active');
-      setTimeout(() => {
-        document.documentElement.setAttribute('data-theme', theme);
-        this.dom.themeOverlay.classList.remove('active');
-      }, 200);
-    } else {
-      document.documentElement.setAttribute('data-theme', theme);
-    }
-
-    if (this.dom.themeIcon) {
-      if (theme === 'light') {
-        this.dom.themeIcon.innerHTML = `
-          <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        `;
-      } else {
-        this.dom.themeIcon.innerHTML = `
-          <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        `;
-      }
+    if (this.dom.speedGraph) {
+      this.speedGraph = new SpeedGraph(this.dom.speedGraph, {
+        lineColor: '#0a5ca8',
+        gradientTop: 'rgba(42, 111, 176, 0.28)',
+        gradientBottom: 'rgba(42, 111, 176, 0.02)',
+        gridColor: 'rgba(0, 0, 0, 0.08)',
+        labelColor: '#666666',
+        textColor: '#0a246a',
+        maxPoints: 60,
+        padding: { top: 18, right: 10, bottom: 16, left: 42 }
+      });
+      this.speedGraph.start();
+      this.speedGraph.push(0);
+      this._speedTimer = setInterval(() => {
+        this.speedGraph?.push(this.currentSpeed || 0);
+      }, 1000);
     }
   }
 
-  _toggleTheme() {
-    const theme = this.theme === 'dark' ? 'light' : 'dark';
-    this._setTheme(theme, true);
-    this.settings = { ...this.settings, theme };
-    window.appAPI?.updateSettings({ theme }).catch((error) => {
-      console.warn('Could not save the theme setting:', error);
+  _initMenus() {
+    const menubar = this.dom.menubar;
+    if (!menubar) return;
+
+    const menus = Array.from(menubar.querySelectorAll('.menu'));
+    const closeAll = () => menus.forEach(menu => menu.classList.remove('open'));
+
+    menus.forEach(menu => {
+      const title = menu.querySelector('.menu-title');
+      title?.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const wasOpen = menu.classList.contains('open');
+        closeAll();
+        if (!wasOpen) menu.classList.add('open');
+      });
+
+      menu.addEventListener('mouseenter', () => {
+        if (menus.some(item => item.classList.contains('open'))) {
+          closeAll();
+          menu.classList.add('open');
+        }
+      });
     });
+
+    document.addEventListener('click', (event) => {
+      if (!menubar.contains(event.target)) closeAll();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeAll();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      const shortcuts = { t: 'tasks', f: 'file', d: 'downloads', v: 'view', o: 'options', h: 'help' };
+      const name = shortcuts[event.key.toLowerCase()];
+      if (!name) return;
+      const menu = menubar.querySelector(`.menu[data-menu="${name}"]`);
+      if (!menu) return;
+      event.preventDefault();
+      closeAll();
+      menu.classList.add('open');
+      menu.querySelector('.menu-title')?.focus();
+    });
+
+    document.querySelectorAll('[data-action]').forEach(item => {
+      item.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        closeAll();
+        this._handleMenuAction(item.dataset.action);
+      });
+    });
+
+    this._closeMenus = closeAll;
   }
 
   /* ─────────────────────────────────────────────────────────────
      EVENT BINDINGS
      ───────────────────────────────────────────────────────────── */
   _bindEvents() {
-    // Sidebar Toggle
-    this.dom.sidebarToggle?.addEventListener('click', () => {
-      this.dom.app.classList.toggle('sidebar-collapsed');
+    // Toolbar
+    this.dom.tbBtnAdd?.addEventListener('click', () => this.showAddModal());
+    this.dom.tbBtnStartQueue?.addEventListener('click', () => this._runBulkAction('resumeAll', 'Queue started'));
+    this.dom.tbBtnStopQueue?.addEventListener('click', () => this._runBulkAction('pauseAll', 'Queue stopped'));
+    this.dom.tbBtnSchedule?.addEventListener('click', () => this.showAddModal('', true));
+    this.dom.tbBtnOpenFolder?.addEventListener('click', () => this._openDefaultFolder());
+    this.dom.tbBtnExtension?.addEventListener('click', () => this.showExtensionModal());
+    this.dom.tbBtnOptions?.addEventListener('click', () => this.showOptionsModal());
+
+    // Tree navigation
+    document.querySelectorAll('.tree-node[data-view]').forEach(node => {
+      node.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this._setView(node.dataset.view);
+      });
+    });
+    document.querySelectorAll('.tree-parent').forEach(parent => {
+      parent.addEventListener('click', () => parent.classList.toggle('collapsed'));
     });
 
-    // Sidebar Navigation
-    this.dom.sidebarItems.forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.dom.sidebarItems.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.currentView = btn.dataset.view;
-        this._updateViewTitle();
+    // Sort headers
+    this.dom.sortCols.forEach(col => {
+      col.addEventListener('click', () => {
+        const sort = col.dataset.sort;
+        if (this.currentSort === sort) {
+          this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+          this.currentSort = sort;
+          this.sortDir = ['dateAdded', 'totalSize', 'speed'].includes(sort) ? 'desc' : 'asc';
+        }
+        this._updateSortIndicators();
         this.renderDownloads();
       });
     });
 
-    // Toolbar Add Download
-    this.dom.tbBtnAdd?.addEventListener('click', () => this.showAddModal());
-    this.dom.fabAdd?.addEventListener('click', () => this.showAddModal());
-
-    // Toolbar Batch Operations
-    this.dom.tbBtnResumeAll?.addEventListener('click', () => {
-      this._runBulkAction('resumeAll', 'Resuming all downloads');
-    });
-
-    this.dom.tbBtnPauseAll?.addEventListener('click', () => {
-      this._runBulkAction('pauseAll', 'Paused all downloads');
-    });
-
-    this.dom.tbBtnCancelAll?.addEventListener('click', () => {
-      if (confirm('Cancel and stop all active downloads?')) {
-        this._runBulkAction('cancelAll', 'Cancelled all downloads');
-      }
-    });
-
-    // Toolbar Open Downloads Folder
-    this.dom.tbBtnOpenFolder?.addEventListener('click', () => {
-      const defaultDir = this.settings?.downloadDir || '';
-      if (!defaultDir) {
-        this.notifications.show('No download folder is configured yet', 'warning');
-        return;
-      }
-      window.appAPI?.openFolder(defaultDir).catch((error) => {
-        this.notifications.show(`Could not open folder: ${error.message || error}`, 'error');
-      });
-    });
-
-    // Extension Modal
-    this.dom.tbBtnExtension?.addEventListener('click', () => this.showExtensionModal());
-    this.dom.sidebarBtnExtension?.addEventListener('click', () => this.showExtensionModal());
-
-    // Theme Toggle
-    this.dom.tbBtnTheme?.addEventListener('click', () => this._toggleTheme());
-
-    // Settings
-    this.dom.tbBtnSettings?.addEventListener('click', () => this.showSettingsModal());
-    this.dom.btnSaveSettings?.addEventListener('click', () => this._saveSettings());
-    this.dom.btnBrowseSettingsDir?.addEventListener('click', async () => {
-      const path = await this._pickDirectory('Choose Default Download Folder');
-      if (path) this.dom.setDownloadDir.value = path;
-    });
-    this.dom.setDefaultSegments?.addEventListener('input', (e) => {
-      this.dom.valDefaultSegments.textContent = e.target.value;
-    });
-    this.dom.btnCheckUpdates?.addEventListener('click', () => this._handleCheckUpdates(true));
-    this.dom.btnDownloadUpdate?.addEventListener('click', () => this._handleDownloadUpdate());
-    document.querySelectorAll('.app-version-badge').forEach(badge => {
-      badge.style.cursor = 'pointer';
-      badge.setAttribute('title', 'Click to check for updates');
-      badge.addEventListener('click', () => this._handleCheckUpdates(true));
-    });
-
-    this.dom.btnExportHistory?.addEventListener('click', async () => {
-      try {
-        const res = await window.appAPI?.showSaveFileDialog({
-          title: 'Export Download History',
-          defaultPath: 'syntax-downloads.json',
-          filters: [{ name: 'JSON', extensions: ['json'] }]
-        });
-        if (!res || res.canceled || !res.filePath) return;
-        const result = await window.appAPI?.exportDownloads(res.filePath);
-        this.notifications.show(`Exported ${result?.count ?? 0} download(s)`, 'success');
-      } catch (error) {
-        this.notifications.show(`Could not export history: ${error.message || error}`, 'error');
-      }
-    });
-
-    this.dom.btnImportHistory?.addEventListener('click', async () => {
-      try {
-        const res = await window.appAPI?.showOpenDialog({
-          title: 'Import Download History',
-          filters: [{ name: 'JSON', extensions: ['json'] }]
-        });
-        if (!res || res.canceled || !res.filePaths?.[0]) return;
-        const result = await window.appAPI?.importDownloads(res.filePaths[0]);
-        await this._loadDownloads();
-        this.notifications.show(`Imported ${result?.count ?? 0} download(s)`, 'success');
-      } catch (error) {
-        this.notifications.show(`Could not import history: ${error.message || error}`, 'error');
-      }
-    });
-
-    // Search input
-    this.dom.searchInput?.addEventListener('input', (e) => {
-      this.searchQuery = e.target.value.toLowerCase().trim();
+    // Search
+    this.dom.searchInput?.addEventListener('input', (event) => {
+      this.searchQuery = event.target.value.toLowerCase().trim();
       this.renderDownloads();
     });
 
-    // Sort buttons
-    this.dom.sortButtons.forEach(btn => {
-      btn.addEventListener('click', () => {
-        this.dom.sortButtons.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.currentSort = btn.dataset.sort;
-        this.renderDownloads();
+    // Modal close controls
+    document.querySelectorAll('[data-close-modal]').forEach(button => {
+      button.addEventListener('click', () => {
+        this._closeModal(button.getAttribute('data-close-modal'));
       });
     });
-
-    // Close Modals by [data-close-modal]
-    document.querySelectorAll('[data-close-modal]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const modalId = btn.getAttribute('data-close-modal');
-        this._closeModal(modalId);
-      });
-    });
-
-    // Close modal on clicking overlay backdrop
     document.querySelectorAll('.modal-overlay').forEach(overlay => {
-      overlay.addEventListener('click', (e) => {
-        if (e.target === overlay) {
-          overlay.classList.remove('open');
-        }
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay) overlay.classList.remove('open');
       });
     });
 
-    // Add Modal Form interactions
-    this.dom.inputSegments?.addEventListener('input', (e) => {
-      if (this.dom.valSegments) this.dom.valSegments.textContent = e.target.value;
-    });
-
-    this.dom.inputFilename?.addEventListener('input', () => {
-      this.filenameAuto = false;
-    });
-
-    this.dom.chkSchedule?.addEventListener('change', (e) => {
-      this.dom.scheduleTimeWrap.style.display = e.target.checked ? 'block' : 'none';
-      if (e.target.checked && !this.dom.inputScheduleTime.value) {
-        // default 1 hour from now
-        const d = new Date(Date.now() + 3600000);
-        d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-        this.dom.inputScheduleTime.value = d.toISOString().slice(0, 16);
-      }
-    });
-
+    // Add dialog
     this.dom.btnPasteUrl?.addEventListener('click', async () => {
       try {
         const text = await navigator.clipboard.readText();
@@ -379,54 +325,157 @@ class SyntaxDownloaderApp {
         this.dom.inputUrl.focus();
       }
     });
-
     this.dom.inputUrl?.addEventListener('input', () => this._handleUrlInput());
-
-    this.dom.btnBrowseDir?.addEventListener('click', async () => {
-      const path = await this._pickDirectory('Choose Save Folder');
-      if (path) this.dom.inputSaveDir.value = path;
+    this.dom.inputFilename?.addEventListener('input', () => {
+      this.filenameAuto = false;
+      const name = this.dom.inputFilename.value.trim();
+      if (name) this.dom.inputSavePath.value = this._defaultSavePath(name);
     });
-
+    this.dom.inputSavePath?.addEventListener('input', () => {
+      this.filenameAuto = false;
+      const base = this._pathBasename(this.dom.inputSavePath.value.trim());
+      if (base) this.dom.inputFilename.value = base;
+    });
+    this.dom.inputSegments?.addEventListener('input', (event) => {
+      if (this.dom.valSegments) this.dom.valSegments.textContent = event.target.value;
+    });
+    this.dom.chkSchedule?.addEventListener('change', (event) => {
+      this._toggleSchedule(event.target.checked);
+    });
+    this.dom.btnBrowseSaveAs?.addEventListener('click', () => this._pickSaveAs());
     this.dom.btnConfirmAdd?.addEventListener('click', () => this._submitAddDownload());
 
-    // Extension Modal Action Handlers
-    this.dom.btnDownloadExtZip?.addEventListener('click', async () => {
-      const res = await window.appAPI?.downloadExtension();
-      if (res && res.success) {
-        this.notifications.show('Extension package saved to Downloads folder', 'success');
-      } else {
-        this.notifications.show(res?.error || 'Failed to download extension package', 'error');
-      }
+    // Options dialog
+    this.dom.btnBrowseSettingsDir?.addEventListener('click', async () => {
+      const path = await this._pickDirectory('Choose Default Download Folder');
+      if (path) this.dom.setDownloadDir.value = path;
+    });
+    this.dom.setDefaultSegments?.addEventListener('input', (event) => {
+      if (this.dom.valDefaultSegments) this.dom.valDefaultSegments.textContent = event.target.value;
+    });
+    this.dom.btnSaveSettings?.addEventListener('click', () => this._saveSettings());
+    this.dom.btnCheckUpdates?.addEventListener('click', () => this._handleCheckUpdates(true));
+    this.dom.btnDownloadUpdate?.addEventListener('click', () => this._handleDownloadUpdate());
+    this.dom.btnExportHistory?.addEventListener('click', () => this._exportHistory());
+    this.dom.btnImportHistory?.addEventListener('click', () => this._importHistory());
+
+    this.dom.optionsTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        this.dom.optionsTabs.forEach(item => item.classList.remove('active'));
+        tab.classList.add('active');
+        this.dom.optionsPanels.forEach(panel => {
+          panel.classList.toggle('active', panel.dataset.panel === tab.dataset.tab);
+        });
+      });
     });
 
+    // Extension dialog
+    this.dom.btnDownloadExtZip?.addEventListener('click', async () => {
+      const result = await window.appAPI?.downloadExtension();
+      if (result && result.success) {
+        this.notifications.show('Extension package saved to the Downloads folder', 'success');
+      } else {
+        this.notifications.show(result?.error || 'Failed to download the extension package', 'error');
+      }
+    });
     this.dom.btnOpenExtFolder?.addEventListener('click', async () => {
       await window.appAPI?.openExtensionFolder();
     });
 
-    // Keyboard Shortcuts
-    window.addEventListener('keydown', (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
-        e.preventDefault();
-        this.showAddModal();
+    // Selection in the details list
+    this.dom.downloadList?.addEventListener('click', (event) => {
+      const row = event.target.closest('.download-row');
+      if (!row) return;
+      const id = row.dataset.id;
+      if (event.ctrlKey || event.metaKey) {
+        if (this.selectedIds.has(id)) this.selectedIds.delete(id);
+        else this.selectedIds.add(id);
+      } else {
+        this.selectedIds.clear();
+        this.selectedIds.add(id);
       }
-      if (e.key === 'Escape') {
-        document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+      this._updateSelection();
+    });
+
+    this.dom.downloadList?.addEventListener('dblclick', (event) => {
+      const row = event.target.closest('.download-row');
+      if (!row) return;
+      const dl = this.downloads.get(row.dataset.id);
+      if (!dl) return;
+      if (dl.status === 'complete') this._openFile(dl);
+      else if (['paused', 'error', 'cancelled'].includes(dl.status)) this._resumeDownload(dl);
+      else this._openFolder(dl);
+    });
+
+    this.dom.downloadList?.addEventListener('contextmenu', (event) => {
+      const row = event.target.closest('.download-row');
+      if (!row) return;
+      event.preventDefault();
+      const dl = this.downloads.get(row.dataset.id);
+      if (!dl) return;
+      if (!this.selectedIds.has(dl.id)) {
+        this.selectedIds.clear();
+        this.selectedIds.add(dl.id);
+        this._updateSelection();
+      }
+      this._showContextMenuForDownload(dl, event.clientX, event.clientY);
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (event) => {
+      const tag = (event.target?.tagName || '').toUpperCase();
+      const inField = ['INPUT', 'TEXTAREA', 'SELECT'].includes(tag);
+      const modalOpen = !!document.querySelector('.modal-overlay.open');
+
+      if (event.key === 'Escape') {
+        document.querySelectorAll('.modal-overlay.open').forEach(modal => modal.classList.remove('open'));
+        this._closeMenus?.();
+        this.contextMenu?.hide();
+        return;
+      }
+      if (modalOpen) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
+        event.preventDefault();
+        this.showAddModal();
+        return;
+      }
+      if (event.key === 'F5') {
+        event.preventDefault();
+        this._loadDownloads();
+        return;
+      }
+      if (inField || tag === 'BUTTON' || tag === 'A') return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        this._selectAll();
+        return;
+      }
+      if (event.key === 'Delete') {
+        event.preventDefault();
+        this._deleteSelected();
+        return;
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this._openSelected();
       }
     });
 
-    // Global drag & drop handling for URLs
-    window.addEventListener('dragover', (e) => e.preventDefault());
-    window.addEventListener('drop', (e) => {
-      e.preventDefault();
-      const text = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
+    // Drag and drop URLs
+    window.addEventListener('dragover', (event) => event.preventDefault());
+    window.addEventListener('drop', (event) => {
+      event.preventDefault();
+      const text = event.dataTransfer.getData('text/uri-list') || event.dataTransfer.getData('text/plain');
       if (text && (text.startsWith('http://') || text.startsWith('https://'))) {
         this.showAddModal(text.trim());
       }
     });
+
+    this.dom.statusVersion?.addEventListener('click', () => this._handleCheckUpdates(true));
   }
 
   /* ─────────────────────────────────────────────────────────────
-     ELECTRON IPC LISTENERS
+     TAURI EVENT LISTENERS
      ───────────────────────────────────────────────────────────── */
   _setupTauriListeners() {
     if (!window.appAPI) return;
@@ -444,7 +493,7 @@ class SyntaxDownloaderApp {
       dl.stage = data.stage ?? dl.stage;
       dl.segments = data.segments || dl.segments;
       dl.status = data.status || dl.status;
-      this._updateDownloadCard(dl);
+      this._updateRow(dl);
       if (statusChanged) {
         this._updateSidebarBadges();
         this._updateStatusBar();
@@ -454,7 +503,7 @@ class SyntaxDownloaderApp {
     window.appAPI.onDownloadComplete((dl) => {
       if (!dl?.id) return;
       this.downloads.set(dl.id, dl);
-      this._updateDownloadCard(dl);
+      this._updateRow(dl);
       this._updateSidebarBadges();
       this._updateStatusBar();
       this.notifications.show(`Downloaded: ${dl.filename || 'File'}`, 'success');
@@ -462,12 +511,12 @@ class SyntaxDownloaderApp {
 
     window.appAPI.onDownloadError((data) => {
       const dl = this.downloads.get(data.id);
-      if (!dl) return; // Download was deleted or not in list, ignore any late error
+      if (!dl) return;
       dl.status = 'error';
       dl.stage = 'Error';
       dl.error = data.error;
       dl.speed = 0;
-      this._updateDownloadCard(dl);
+      this._updateRow(dl);
       this._updateSidebarBadges();
       this._updateStatusBar();
       this.notifications.show(`Error downloading ${dl.filename || 'file'}: ${data.error}`, 'error');
@@ -479,7 +528,7 @@ class SyntaxDownloaderApp {
       Object.assign(dl, data);
       dl.status = 'paused';
       dl.speed = 0;
-      this._updateDownloadCard(dl);
+      this._updateRow(dl);
       this._updateSidebarBadges();
       this._updateStatusBar();
     });
@@ -490,7 +539,7 @@ class SyntaxDownloaderApp {
       dl.status = data.status || 'downloading';
       dl.stage = data.status === 'downloading' ? 'Connecting' : 'Queued';
       dl.speed = 0;
-      this._updateDownloadCard(dl);
+      this._updateRow(dl);
       this._updateSidebarBadges();
       this._updateStatusBar();
     });
@@ -501,7 +550,7 @@ class SyntaxDownloaderApp {
       Object.assign(dl, data);
       dl.status = 'cancelled';
       dl.speed = 0;
-      this._updateDownloadCard(dl);
+      this._updateRow(dl);
       this._updateSidebarBadges();
       this._updateStatusBar();
     });
@@ -513,7 +562,6 @@ class SyntaxDownloaderApp {
       this.renderDownloads();
       this._updateSidebarBadges();
       this._updateStatusBar();
-
       if (!notifiedDownloads.has(dl.id) && dl.filename) {
         notifiedDownloads.add(dl.id);
         this.notifications.show(`Downloading: ${dl.filename}`, 'info');
@@ -522,8 +570,12 @@ class SyntaxDownloaderApp {
 
     window.appAPI.onSpeedUpdate((speeds) => {
       this.currentSpeed = speeds.downloadSpeed || 0;
-      this._updateStatusBar();
+      if (this.dom.statusCurrentSpeed) {
+        this.dom.statusCurrentSpeed.textContent = this.formatSpeed(this.currentSpeed);
+      }
     });
+
+    window.appAPI.onClipboardUrl?.((data) => this._handleClipboardUrl(data));
   }
 
   /* ─────────────────────────────────────────────────────────────
@@ -535,9 +587,9 @@ class SyntaxDownloaderApp {
       this.settings = await window.appAPI.getSettings() || {};
       this.backendReady = true;
       this._applySettingsToUi();
-    } catch (err) {
+    } catch (error) {
       this.backendReady = false;
-      console.warn('Error loading settings:', err);
+      console.warn('Error loading settings:', error);
     }
   }
 
@@ -546,15 +598,12 @@ class SyntaxDownloaderApp {
     const downloadDir = settings.downloadDir || '';
     const maxSegments = Math.max(1, Math.min(32, Number(settings.maxSegments) || 8));
 
-    if (this.dom.inputSaveDir && !this.dom.inputSaveDir.value) {
-      this.dom.inputSaveDir.value = downloadDir;
-    }
+    if (this.dom.setDownloadDir) this.dom.setDownloadDir.value = downloadDir;
+    if (this.dom.lblDefaultDir) this.dom.lblDefaultDir.textContent = downloadDir || 'No folder selected.';
     if (this.dom.inputSegments) {
       this.dom.inputSegments.value = maxSegments;
       if (this.dom.valSegments) this.dom.valSegments.textContent = maxSegments;
     }
-    if (this.dom.setDownloadDir) this.dom.setDownloadDir.value = downloadDir;
-    if (this.dom.lblDefaultDir) this.dom.lblDefaultDir.textContent = downloadDir;
     if (this.dom.setMaxConcurrent) {
       this.dom.setMaxConcurrent.value = Math.max(1, Math.min(10, Number(settings.maxConcurrent) || 3));
     }
@@ -563,35 +612,59 @@ class SyntaxDownloaderApp {
       if (this.dom.valDefaultSegments) this.dom.valDefaultSegments.textContent = maxSegments;
     }
     if (this.dom.setSpeedLimit) {
-      const limitKb = Math.round((Number(settings.speedLimit) || 0) / 1024);
-      this.dom.setSpeedLimit.value = limitKb;
+      this.dom.setSpeedLimit.value = Math.round((Number(settings.speedLimit) || 0) / 1024);
     }
     if (this.dom.setNotifications) this.dom.setNotifications.checked = settings.notifications !== false;
     if (this.notifications) this.notifications.enabled = settings.notifications !== false;
+    if (this.dom.setClipboardMonitor) this.dom.setClipboardMonitor.checked = settings.clipboardMonitoring === true;
+    if (this.dom.setOrganizeByCategory) this.dom.setOrganizeByCategory.checked = settings.organizeByCategory !== false;
     if (this.dom.setMinToTray) this.dom.setMinToTray.checked = settings.startMinimized === true;
     if (this.dom.setCloseToTray) this.dom.setCloseToTray.checked = settings.closeToTray === true;
     if (this.dom.setStartWithWindows) this.dom.setStartWithWindows.checked = settings.startWithWindows === true;
     if (this.dom.setShutdown) this.dom.setShutdown.checked = settings.shutdownAfterComplete === true;
     if (this.dom.setUpdateFeedUrl) {
-      this.dom.setUpdateFeedUrl.value = settings.updateFeedUrl || 'https://gist.githubusercontent.com/Harry2210/d461b829673780c2340d6e54b85d51a9/raw/Syntax%20downloader%20version.json';
+      this.dom.setUpdateFeedUrl.value = settings.updateFeedUrl || DEFAULT_UPDATE_FEED;
     }
     if (this.dom.setAutoCheckUpdates) {
       this.dom.setAutoCheckUpdates.checked = settings.autoCheckUpdates !== false;
     }
-
-    if (settings.theme === 'light' || settings.theme === 'dark') {
-      this._setTheme(settings.theme, false);
+    if (this.dom.aboutVersion) {
+      this.dom.aboutVersion.textContent = `Version ${APP_VERSION}`;
     }
+    if (this.dom.statusVersion) {
+      this.dom.statusVersion.textContent = `Syntax Downloader v${APP_VERSION}`;
+    }
+
+    this._renderFileTypes();
   }
 
   async _pickDirectory(title) {
     try {
-      const res = await window.appAPI?.showSaveDialog({ title, properties: ['openDirectory'] });
-      if (res && !res.canceled && res.filePaths?.[0]) return res.filePaths[0];
-    } catch (err) {
-      this.notifications.show(`Could not open folder picker: ${err.message || err}`, 'error');
+      const result = await window.appAPI?.showSaveDialog({ title, properties: ['openDirectory'] });
+      if (result && !result.canceled && result.filePaths?.[0]) return result.filePaths[0];
+    } catch (error) {
+      this.notifications.show(`Could not open the folder picker: ${error.message || error}`, 'error');
     }
     return null;
+  }
+
+  async _pickSaveAs() {
+    try {
+      const defaultPath = this.dom.inputSavePath?.value.trim()
+        || this._joinPath(this._defaultSaveDir(), this.dom.inputFilename?.value.trim() || '');
+      const result = await window.appAPI?.showSaveFileDialog({
+        title: 'Save As',
+        defaultPath: defaultPath || undefined
+      });
+      if (result && !result.canceled && result.filePath) {
+        this.dom.inputSavePath.value = result.filePath;
+        const base = this._pathBasename(result.filePath);
+        if (base) this.dom.inputFilename.value = base;
+        this.filenameAuto = false;
+      }
+    } catch (error) {
+      this.notifications.show(`Could not open the save dialog: ${error.message || error}`, 'error');
+    }
   }
 
   async _loadDownloads() {
@@ -603,579 +676,626 @@ class SyntaxDownloaderApp {
       this.renderDownloads();
       this._updateSidebarBadges();
       this._updateStatusBar();
-    } catch (err) {
-      console.warn('Error loading downloads:', err);
-      this.notifications.show(`Could not load downloads: ${err.message || err}`, 'error');
+    } catch (error) {
+      console.warn('Error loading downloads:', error);
+      this.notifications.show(`Could not load downloads: ${error.message || error}`, 'error');
     }
   }
 
   /* ─────────────────────────────────────────────────────────────
-     VIEW & RENDERING
+     VIEW & LIST RENDERING
      ───────────────────────────────────────────────────────────── */
-  _updateViewTitle() {
-    const titles = {
-      all: 'All Downloads',
-      downloading: 'Downloading',
-      completed: 'Completed',
-      scheduled: 'Scheduled Downloads',
-      'category:Videos': 'Videos',
-      'category:Music': 'Music',
-      'category:Documents': 'Documents',
-      'category:Programs': 'Programs',
-      'category:Compressed': 'Compressed Archives',
-      'category:Images': 'Images',
-      'category:Other': 'Other Files'
-    };
-    this.dom.viewTitle.textContent = titles[this.currentView] || 'Downloads';
+  _setView(view) {
+    this.currentView = view;
+    this.selectedIds.clear();
+    document.querySelectorAll('.tree-node[data-view]').forEach(node => {
+      node.classList.toggle('selected', node.dataset.view === view);
+    });
+    this.renderDownloads();
+  }
+
+  _isUnfinished(dl) {
+    return ['downloading', 'queued', 'paused', 'error', 'cancelled'].includes(dl.status);
+  }
+
+  _matchesCurrentView(dl) {
+    if (this.currentView === 'downloading' || this.currentView === 'queue:main') {
+      return this._isUnfinished(dl);
+    }
+    if (this.currentView === 'completed') return dl.status === 'complete';
+    if (this.currentView === 'scheduled') return dl.status === 'scheduled';
+    if (this.currentView.startsWith('category:')) {
+      return this.getCategory(dl) === this.currentView.split(':')[1];
+    }
+    return true;
+  }
+
+  _matchesSearch(dl) {
+    if (!this.searchQuery) return true;
+    return (dl.filename || '').toLowerCase().includes(this.searchQuery)
+      || (dl.url || '').toLowerCase().includes(this.searchQuery);
   }
 
   getFilteredDownloads() {
     let list = Array.from(this.downloads.values());
+    list = list.filter(dl => this._matchesCurrentView(dl) && this._matchesSearch(dl));
 
-    // Category or State filter
-    if (this.currentView === 'downloading') {
-      list = list.filter(d => d.status === 'downloading' || d.status === 'queued');
-    } else if (this.currentView === 'completed') {
-      list = list.filter(d => d.status === 'complete');
-    } else if (this.currentView === 'scheduled') {
-      list = list.filter(d => d.status === 'scheduled');
-    } else if (this.currentView.startsWith('category:')) {
-      const cat = this.currentView.split(':')[1];
-      list = list.filter(d => this.getCategory(d) === cat);
-    }
-
-    // Search filter
-    if (this.searchQuery) {
-      list = list.filter(d =>
-        (d.filename && d.filename.toLowerCase().includes(this.searchQuery)) ||
-        (d.url && d.url.toLowerCase().includes(this.searchQuery))
-      );
-    }
-
-    // Sorting
+    const direction = this.sortDir === 'asc' ? 1 : -1;
     list.sort((a, b) => {
-      if (this.currentSort === 'filename') {
-        return (a.filename || '').localeCompare(b.filename || '');
-      } else if (this.currentSort === 'totalSize') {
-        return (b.totalSize || 0) - (a.totalSize || 0);
-      } else if (this.currentSort === 'progress') {
-        return (b.progress || 0) - (a.progress || 0);
-      } else {
-        // dateAdded default
-        const dateA = new Date(a.dateAdded || 0).getTime();
-        const dateB = new Date(b.dateAdded || 0).getTime();
-        return dateB - dateA;
+      switch (this.currentSort) {
+        case 'filename':
+          return direction * (a.filename || '').localeCompare(b.filename || '');
+        case 'status':
+          return direction * (a.status || '').localeCompare(b.status || '');
+        case 'totalSize':
+          return direction * ((Number(a.totalSize) || 0) - (Number(b.totalSize) || 0));
+        case 'speed':
+          return direction * ((Number(a.speed) || 0) - (Number(b.speed) || 0));
+        case 'progress':
+          return direction * ((Number(a.progress) || 0) - (Number(b.progress) || 0));
+        case 'url':
+          return direction * (a.url || '').localeCompare(b.url || '');
+        case 'dateAdded':
+        default:
+          return direction * (new Date(a.dateAdded || 0).getTime() - new Date(b.dateAdded || 0).getTime());
       }
     });
-
     return list;
   }
 
   renderDownloads() {
+    if (!this.dom.downloadList) return;
+    const scrollTop = this.dom.downloadList.scrollTop;
     const items = this.getFilteredDownloads();
     this.dom.downloadList.innerHTML = '';
 
     if (items.length === 0) {
-      this.dom.downloadList.appendChild(this.dom.emptyState);
       this.dom.emptyState.style.display = 'flex';
+      this.dom.downloadList.appendChild(this.dom.emptyState);
+      this.dom.downloadList.scrollTop = 0;
       return;
     }
 
     this.dom.emptyState.style.display = 'none';
-    items.forEach(dl => {
-      const card = this._createDownloadCard(dl);
-      this.dom.downloadList.appendChild(card);
+    const fragment = document.createDocumentFragment();
+    items.forEach(dl => fragment.appendChild(this._createRow(dl)));
+    this.dom.downloadList.appendChild(fragment);
+    this.dom.downloadList.scrollTop = scrollTop;
+    this._updateSelection();
+  }
+
+  _createRow(dl) {
+    const row = document.createElement('div');
+    row.className = 'download-row';
+    row.dataset.id = dl.id;
+    row.dataset.category = this.getCategory(dl);
+    row.innerHTML = `
+      <div class="cell col-name">${this._categoryIcon(dl)}<span class="file-name"></span></div>
+      <div class="cell col-status">
+        <div class="status-main"><span class="status-text"></span><span class="status-pct"></span></div>
+        <div class="status-bar"><div class="status-bar-fill"></div></div>
+      </div>
+      <div class="cell col-size"></div>
+      <div class="cell col-speed"></div>
+      <div class="cell col-time"></div>
+      <div class="cell col-desc"></div>
+      <div class="cell col-date"></div>
+    `;
+    this._applyRowState(row, dl);
+    return row;
+  }
+
+  _applyRowState(row, dl) {
+    const progress = Math.min(100, Math.max(0, Math.round(Number(dl.progress) || 0)));
+    const info = this._statusInfo(dl);
+
+    row.dataset.status = dl.status || 'unknown';
+    row.title = this._downloadPath(dl);
+
+    const nameEl = row.querySelector('.file-name');
+    if (nameEl) {
+      const name = dl.filename || 'Unknown';
+      if (nameEl.textContent !== name) {
+        nameEl.textContent = name;
+        nameEl.title = name;
+      }
+    }
+
+    const category = this.getCategory(dl);
+    if (row.dataset.category !== category) {
+      const iconHost = row.querySelector('.file-icon');
+      if (iconHost) iconHost.outerHTML = this._categoryIcon(dl);
+      row.dataset.category = category;
+    }
+
+    const statusText = row.querySelector('.status-text');
+    if (statusText) statusText.textContent = info.text;
+    const statusPct = row.querySelector('.status-pct');
+    if (statusPct) statusPct.textContent = info.pct;
+    const fill = row.querySelector('.status-bar-fill');
+    if (fill) {
+      fill.style.width = `${info.bar}%`;
+      fill.className = `status-bar-fill ${info.cls}`.trim();
+    }
+
+    const sizeEl = row.querySelector('.col-size');
+    if (sizeEl) sizeEl.textContent = this._rowSize(dl);
+
+    const speedEl = row.querySelector('.col-speed');
+    if (speedEl) speedEl.textContent = dl.status === 'downloading' ? this.formatSpeed(dl.speed || 0) : '';
+
+    const etaEl = row.querySelector('.col-time');
+    if (etaEl) etaEl.textContent = this._rowEta(dl);
+
+    const descEl = row.querySelector('.col-desc');
+    if (descEl) {
+      const description = this.descriptions[dl.id] || dl.url || '';
+      if (descEl.textContent !== description) {
+        descEl.textContent = description;
+        descEl.title = description;
+      }
+    }
+
+    const dateEl = row.querySelector('.col-date');
+    if (dateEl) dateEl.textContent = this.formatDate(dl.dateAdded);
+
+    if (progress >= 0 && dl.status === 'downloading' && info.pct === '') {
+      if (statusPct) statusPct.textContent = `${progress}%`;
+    }
+  }
+
+  _statusInfo(dl) {
+    const progress = Math.min(100, Math.max(0, Math.round(Number(dl.progress) || 0)));
+    switch (dl.status) {
+      case 'complete':
+        return { text: 'Complete', pct: '100%', bar: 100, cls: 'complete' };
+      case 'downloading':
+        return { text: dl.stage || 'Downloading', pct: `${progress}%`, bar: progress, cls: '' };
+      case 'queued':
+        return { text: 'Queued', pct: '', bar: 0, cls: 'queued' };
+      case 'paused':
+        return { text: 'Paused', pct: `${progress}%`, bar: progress, cls: 'paused' };
+      case 'error':
+        return { text: 'Error', pct: '', bar: progress, cls: 'error' };
+      case 'scheduled':
+        return { text: 'Scheduled', pct: '', bar: 0, cls: 'scheduled' };
+      case 'cancelled':
+        return { text: 'Stopped', pct: '', bar: progress, cls: 'stopped' };
+      default:
+        return { text: dl.status || 'Unknown', pct: '', bar: progress, cls: 'queued' };
+    }
+  }
+
+  _rowSize(dl) {
+    const total = Number(dl.totalSize) || 0;
+    const downloaded = Number(dl.downloadedSize) || 0;
+    if (total > 0) return this.formatBytes(total);
+    if (downloaded > 0) return this.formatBytes(downloaded);
+    return '';
+  }
+
+  _rowEta(dl) {
+    if (dl.status === 'queued') return 'Waiting';
+    if (dl.status !== 'downloading') return '';
+    const total = Number(dl.totalSize) || 0;
+    const downloaded = Number(dl.downloadedSize) || 0;
+    if (total <= 0 || total <= downloaded) return '';
+    if (!dl.speed || dl.speed <= 0) return '--:--:--';
+    return this.formatEta(total - downloaded, dl.speed);
+  }
+
+  _updateRow(dl) {
+    if (!dl?.id || !this.dom.downloadList) return;
+    const row = this.dom.downloadList.querySelector(`.download-row[data-id="${this._cssEscape(dl.id)}"]`);
+    if (!row) {
+      if (this._matchesCurrentView(dl) && this._matchesSearch(dl)) this.renderDownloads();
+      return;
+    }
+    if (!this._matchesCurrentView(dl) || !this._matchesSearch(dl)) {
+      this.renderDownloads();
+      return;
+    }
+    this._applyRowState(row, dl);
+  }
+
+  _updateSelection() {
+    if (!this.dom.downloadList) return;
+    this.dom.downloadList.querySelectorAll('.download-row').forEach(row => {
+      row.classList.toggle('selected', this.selectedIds.has(row.dataset.id));
     });
+  }
+
+  _updateSortIndicators() {
+    this.dom.sortCols.forEach(col => {
+      col.classList.remove('sorted-asc', 'sorted-desc');
+      if (col.dataset.sort === this.currentSort) {
+        col.classList.add(this.sortDir === 'asc' ? 'sorted-asc' : 'sorted-desc');
+      }
+    });
+  }
+
+  _categoryIcon(dl) {
+    const category = this.getCategory(dl);
+    const icons = {
+      Videos: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="1.5" y="4" width="13" height="8" rx="1" fill="#e8e2f7" stroke="#6a4ca0" stroke-width="1"/><path d="M6 6l3.5 2L6 10V6z" fill="#6a4ca0"/></svg>',
+      Music: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M6 12V4l6-1.5V10" stroke="#b5651d" stroke-width="1.4"/><circle cx="4.5" cy="12" r="1.8" fill="#d98b3a"/><circle cx="10.5" cy="10" r="1.8" fill="#d98b3a"/></svg>',
+      Documents: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#2a6fb0" stroke-width="1"/><path d="M9.5 1.5v3h3" fill="#d9e6f5" stroke="#2a6fb0" stroke-width="1"/><path d="M5.5 7h5M5.5 9h5M5.5 11h3" stroke="#2a6fb0" stroke-width=".9"/></svg>',
+      Programs: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1" fill="#eaf6ea" stroke="#2f7d32" stroke-width="1"/><path d="M2 6h12" stroke="#2f7d32" stroke-width="1"/><circle cx="4" cy="4.5" r=".7" fill="#2f7d32"/><circle cx="6" cy="4.5" r=".7" fill="#2f7d32"/></svg>',
+      Compressed: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="3" y="2" width="10" height="12" fill="#f3e2c7" stroke="#8a6d3b" stroke-width="1"/><path d="M7 2v2h2V2M7 5h2v2H7zM7 8h2v2H7zM7 11h2v2H7z" fill="#8a6d3b"/></svg>',
+      Images: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" fill="#eef7ea" stroke="#2f7d32" stroke-width="1"/><circle cx="5" cy="6" r="1.4" fill="#f2c94c"/><path d="M2 12l4-4 2.5 2.5L11 7l3 5" fill="#7fbf6a"/></svg>',
+      Other: '<svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#777" stroke-width="1"/><path d="M9.5 1.5v3h3" fill="#e8e8e8" stroke="#777" stroke-width="1"/></svg>'
+    };
+    return `<span class="file-icon">${icons[category] || icons.Other}</span>`;
   }
 
   getCategory(dl) {
     if (!dl) return 'Other';
-    const cat = (dl.category || '').toLowerCase();
-    const fn = (dl.filename || dl.url || '').toLowerCase();
+    const category = (dl.category || '').toLowerCase();
+    const filename = (dl.filename || dl.url || '').toLowerCase();
 
-    if (cat.includes('music') || cat.includes('audio') || /\.(mp3|wav|ogg|aac|flac|m4a|wma|alac|aiff)$/i.test(fn)) {
+    if (category.includes('music') || category.includes('audio') || /\.(mp3|wav|ogg|aac|flac|m4a|wma|alac|aiff)$/i.test(filename)) {
       return 'Music';
     }
-    if (cat.includes('video') || /\.(mp4|mkv|webm|avi|mov|wmv|flv|m4v|3gp|ts|mpg|mpeg)$/i.test(fn) || dl.isStream) {
+    if (category.includes('video') || /\.(mp4|mkv|webm|avi|mov|wmv|flv|m4v|3gp|ts|mpg|mpeg)$/i.test(filename) || dl.isStream) {
       return 'Videos';
     }
-    if (cat.includes('doc') || /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|rtf|odt|csv|epub)$/i.test(fn)) {
+    if (category.includes('doc') || /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|rtf|odt|csv|epub)$/i.test(filename)) {
       return 'Documents';
     }
-    if (cat.includes('compress') || cat.includes('archive') || /\.(zip|rar|7z|tar|gz|bz2|xz|tgz|cab|iso)$/i.test(fn)) {
+    if (category.includes('compress') || category.includes('archive') || /\.(zip|rar|7z|tar|gz|bz2|xz|tgz|cab|iso)$/i.test(filename)) {
       return 'Compressed';
     }
-    if (cat.includes('program') || cat.includes('app') || /\.(exe|msi|dmg|deb|rpm|appimage|apk|bat|cmd)$/i.test(fn)) {
+    if (category.includes('program') || category.includes('app') || /\.(exe|msi|dmg|deb|rpm|appimage|apk|bat|cmd)$/i.test(filename)) {
       return 'Programs';
     }
-    if (cat.includes('image') || /\.(jpg|jpeg|png|gif|bmp|svg|webp|ico|tiff|psd|ai)$/i.test(fn)) {
+    if (category.includes('image') || /\.(jpg|jpeg|png|gif|bmp|svg|webp|ico|tiff|psd|ai)$/i.test(filename)) {
       return 'Images';
     }
     return 'Other';
   }
 
-  getCategoryIcon(dl) {
-    const icons = {
-      Videos: '🎬',
-      Music: '🎵',
-      Documents: '📄',
-      Programs: '💾',
-      Compressed: '📦',
-      Images: '🖼️',
-      Other: '📁'
-    };
-    return icons[this.getCategory(dl)] || '📁';
+  /* ─────────────────────────────────────────────────────────────
+     ACTIONS
+     ───────────────────────────────────────────────────────────── */
+  _handleMenuAction(action) {
+    switch (action) {
+      case 'add-download': this.showAddModal(); break;
+      case 'schedule-download': this.showAddModal('', true); break;
+      case 'start-queue': this._runBulkAction('resumeAll', 'Queue started'); break;
+      case 'stop-queue': this._runBulkAction('pauseAll', 'Queue stopped'); break;
+      case 'open-folder': this._openDefaultFolder(); break;
+      case 'export-history': this._exportHistory(); break;
+      case 'import-history': this._importHistory(); break;
+      case 'show-extension': this.showExtensionModal(); break;
+      case 'check-updates': this._handleCheckUpdates(true); break;
+      case 'options': this.showOptionsModal(); break;
+      case 'about': this._showAbout(); break;
+      case 'privacy': window.appAPI?.openExternal('https://github.com/Harry2210/Syntax-Downloader/blob/main/PRIVACY.md'); break;
+      case 'view-all': this._setView('all'); break;
+      case 'view-unfinished': this._setView('downloading'); break;
+      case 'view-finished': this._setView('completed'); break;
+      case 'view-scheduled': this._setView('scheduled'); break;
+      case 'toggle-tree': this.dom.app.classList.toggle('hide-tree'); break;
+      case 'toggle-graph': this.dom.app.classList.toggle('hide-graph'); break;
+      case 'refresh': this._loadDownloads(); break;
+      case 'resume-selected': this._resumeSelected(); break;
+      case 'stop-selected': this._stopSelected(); break;
+      case 'delete-selected': this._deleteSelected(); break;
+      case 'open-selected': this._openSelected(); break;
+      case 'open-selected-folder': this._openSelectedFolder(); break;
+      case 'select-all': this._selectAll(); break;
+      case 'exit':
+        if (window.appAPI?.quitApp) {
+          window.appAPI.quitApp().catch(() => window.appAPI?.closeWindow?.());
+        } else {
+          window.appAPI?.closeWindow?.();
+        }
+        break;
+      default: break;
+    }
   }
 
-  _createDownloadCard(dl) {
-    const card = document.createElement('div');
-    card.className = 'download-item';
-    card.id = `dl-item-${dl.id}`;
-    card.dataset.id = dl.id;
-
-    const progress = Math.min(100, Math.max(0, Math.round(dl.progress || 0)));
-    const isDownloading = dl.status === 'downloading';
-    const totalSize = Number(dl.totalSize) || 0;
-    const downloadedSize = Number(dl.downloadedSize) || 0;
-    const hasKnownTotal = totalSize > 0 && totalSize >= downloadedSize;
-    const hasDownloadedBytes = downloadedSize > 0;
-    const isIndeterminate = isDownloading && (!hasKnownTotal || !hasDownloadedBytes);
-    const isComplete = dl.status === 'complete';
-    const isPaused = dl.status === 'paused';
-
-    const icon = this.getCategoryIcon(dl);
-    const safeName = this.escapeHtml(dl.filename || 'Unknown');
-    const safeTitle = this.escapeHtml(dl.filename || dl.url || 'Unknown');
-    const safeStatus = this.escapeHtml(dl.status || 'unknown');
-    const safeStage = this.escapeHtml(dl.stage || dl.status || '');
-    const eta = isDownloading && dl.speed > 0 && hasKnownTotal && totalSize > downloadedSize
-      ? this.formatEta(totalSize - downloadedSize, dl.speed)
-      : '';
-
-    card.innerHTML = `
-      <div class="dl-icon">${icon}</div>
-      <div class="dl-info-row">
-        <span class="dl-filename" title="${safeTitle}">${safeName}</span>
-        <span class="dl-status ${safeStatus}">${safeStage}</span>
-      </div>
-
-      <div class="dl-progress-row">
-        <div class="dl-progress-bar-wrap">
-          <div class="dl-progress-bar ${isDownloading ? 'active' : ''} ${isIndeterminate ? 'indeterminate' : ''}" style="width: ${isIndeterminate ? 35 : progress}%"></div>
-        </div>
-        <span class="dl-progress-pct">${isIndeterminate ? (hasDownloadedBytes ? 'Working' : 'Starting') : `${progress}%`}</span>
-      </div>
-
-      <div class="dl-details-row">
-        <span class="dl-size">${this.formatBytes(downloadedSize)} / ${hasKnownTotal ? this.formatBytes(totalSize) : 'Size unknown'}</span>
-        <span class="dl-speed">${isDownloading ? this.formatSpeed(dl.speed || 0) : ''}</span>
-        <span class="dl-eta">${eta ? `ETA: ${eta}` : ''}</span>
-        ${dl.segments && dl.segments.length > 1 ? `<button class="btn-toggle-segments" style="background:none; border:none; color:var(--accent); cursor:pointer; font-size:11px;">${dl.segments.length} Segments ▾</button>` : ''}
-      </div>
-
-      <div class="dl-actions"></div>
-
-      <!-- Segment Detail Row (collapsible) -->
-      <div class="dl-segments">
-        ${(dl.segments || []).map((seg, i) => {
-          const segTotal = ((seg.end - seg.start) + 1) || 1;
-          const segProgress = Math.min(100, Math.max(0, Math.round(((seg.downloaded || 0) / segTotal) * 100)));
-          return `
-            <div class="dl-segment">
-              <span class="dl-segment-label">Part ${i + 1}</span>
-              <div class="dl-segment-bar">
-                <div class="dl-segment-fill" style="width: ${segProgress}%"></div>
-              </div>
-              <span class="dl-segment-pct">${segProgress}%</span>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-
-    // Render action buttons
-    this._renderCardActions(card, dl);
-
-    // Toggle segment details
-    card.querySelector('.btn-toggle-segments')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const segPanel = card.querySelector('.dl-segments');
-      segPanel?.classList.toggle('expanded');
-    });
-
-    // Right-click context menu
-    card.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      this._showContextMenuForDownload(dl, e.clientX, e.clientY);
-    });
-
-    return card;
+  _selectedDownloads() {
+    return Array.from(this.selectedIds)
+      .map(id => this.downloads.get(id))
+      .filter(Boolean);
   }
 
-  _renderCardActions(card, dl) {
-    const actionsEl = card.querySelector('.dl-actions');
-    if (!actionsEl) return;
-    card.dataset.status = dl.status;
+  _selectAll() {
+    this.getFilteredDownloads().forEach(dl => this.selectedIds.add(dl.id));
+    this._updateSelection();
+  }
 
-    const isDownloading = dl.status === 'downloading' || dl.status === 'queued';
-    const isComplete = dl.status === 'complete';
-    const canResume = dl.status === 'paused' || dl.status === 'error';
-    const canCancel = !['complete', 'cancelled'].includes(dl.status);
+  async _runBulkAction(method, message) {
+    if (!window.appAPI) return;
+    try {
+      await window.appAPI[method]();
+      this.notifications.show(message, 'info');
+    } catch (error) {
+      this.notifications.show(`Action failed: ${error.message || error}`, 'error');
+    } finally {
+      await this._loadDownloads();
+    }
+  }
 
-    actionsEl.innerHTML = `
-      ${isDownloading ? `
-        <button class="dl-action-btn btn-pause" title="Pause">
-          <svg viewBox="0 0 24 24" fill="none"><path d="M6 4h4v16H6zm8 0h4v16h-4z" fill="currentColor"/></svg>
-        </button>
-      ` : ''}
-      ${canResume ? `
-        <button class="dl-action-btn btn-resume" title="Resume">
-          <svg viewBox="0 0 24 24" fill="none"><polygon points="6,4 20,12 6,20" fill="currentColor"/></svg>
-        </button>
-      ` : ''}
-      ${canCancel ? `
-        <button class="dl-action-btn btn-cancel" title="Stop">
-          <svg viewBox="0 0 24 24" fill="none"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>
-        </button>
-      ` : ''}
-      ${isComplete ? `
-        <button class="dl-action-btn btn-open" title="Open File">
-          <svg viewBox="0 0 24 24" fill="none"><path d="M15 3h6v6m-11 5L21 3M10 5H6a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2v-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        </button>
-      ` : ''}
-      <button class="dl-action-btn btn-folder" title="Open Folder">
-        <svg viewBox="0 0 24 24" fill="none"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" stroke="currentColor" stroke-width="2"/></svg>
-      </button>
-      <button class="dl-action-btn danger btn-delete" title="Delete">
-        <svg viewBox="0 0 24 24" fill="none"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-      </button>
-    `;
+  _resumeSelected() {
+    const items = this._selectedDownloads();
+    if (!items.length) {
+      this.notifications.show('Select a download first', 'warning');
+      return;
+    }
+    items.forEach(dl => this._resumeDownload(dl));
+  }
 
-    // Action button listeners
-    actionsEl.querySelector('.btn-pause')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try {
-        await window.appAPI?.pauseDownload(dl.id);
-      } catch (error) {
-        this.notifications.show(`Could not pause download: ${error.message || error}`, 'error');
-        await this._loadDownloads();
-      }
+  async _resumeDownload(dl) {
+    try {
+      await window.appAPI?.resumeDownload(dl.id);
+    } catch (error) {
+      this.notifications.show(`Could not resume download: ${error.message || error}`, 'error');
+      await this._loadDownloads();
+    }
+  }
+
+  _stopSelected() {
+    const items = this._selectedDownloads();
+    if (!items.length) {
+      this.notifications.show('Select a download first', 'warning');
+      return;
+    }
+    items.forEach(dl => {
+      if (['complete', 'cancelled'].includes(dl.status)) return;
+      window.appAPI?.cancelDownload(dl.id)
+        .catch(error => this.notifications.show(`Could not stop download: ${error.message || error}`, 'error'));
     });
+  }
 
-    actionsEl.querySelector('.btn-resume')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try {
-        await window.appAPI?.resumeDownload(dl.id);
-      } catch (error) {
-        this.notifications.show(`Could not resume download: ${error.message || error}`, 'error');
-        await this._loadDownloads();
-      }
-    });
+  async _deleteSelected() {
+    const items = this._selectedDownloads();
+    if (!items.length) {
+      this.notifications.show('Select a download first', 'warning');
+      return;
+    }
+    const label = items.length === 1 ? `"${items[0].filename || 'this download'}"` : `${items.length} downloads`;
+    if (!confirm(`Remove ${label} from the download list?`)) return;
 
-    actionsEl.querySelector('.btn-cancel')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      try {
-        await window.appAPI?.cancelDownload(dl.id);
-        await this._loadDownloads();
-      } catch (error) {
-        this.notifications.show(`Could not stop download: ${error.message || error}`, 'error');
-      }
-    });
-
-    actionsEl.querySelector('.btn-open')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const filePath = this._downloadPath(dl);
-      window.appAPI?.openFile(filePath).catch((error) => {
-        this.notifications.show(`Could not open file: ${error.message || error}`, 'error');
-      });
-    });
-
-    actionsEl.querySelector('.btn-folder')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const targetDir = dl.saveDir || this.settings?.downloadDir || '';
-      window.appAPI?.openFolder(targetDir).catch((error) => {
-        this.notifications.show(`Could not open folder: ${error.message || error}`, 'error');
-      });
-    });
-
-    actionsEl.querySelector('.btn-delete')?.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (!confirm(`Remove "${dl.filename}" from the download list?${dl.status === 'downloading' ? ' The partial file will also be removed.' : ''}`)) {
-        return;
-      }
+    for (const dl of items) {
       try {
         await window.appAPI?.deleteDownload(dl.id);
         this.downloads.delete(dl.id);
-        card.classList.add('removing');
-        setTimeout(() => {
-          this.renderDownloads();
-          this._updateSidebarBadges();
-          this._updateStatusBar();
-        }, 200);
+        this.selectedIds.delete(dl.id);
+        delete this.descriptions[dl.id];
       } catch (error) {
         this.notifications.show(`Could not delete download: ${error.message || error}`, 'error');
       }
+    }
+    this._saveDescriptions();
+    this.renderDownloads();
+    this._updateSidebarBadges();
+    this._updateStatusBar();
+  }
+
+  _openSelected() {
+    const items = this._selectedDownloads();
+    if (!items.length) {
+      this.notifications.show('Select a download first', 'warning');
+      return;
+    }
+    const complete = items.find(dl => dl.status === 'complete');
+    if (complete) this._openFile(complete);
+    else this.notifications.show('The selected download is not complete yet', 'info');
+  }
+
+  _openSelectedFolder() {
+    const items = this._selectedDownloads();
+    if (!items.length) {
+      this.notifications.show('Select a download first', 'warning');
+      return;
+    }
+    this._openFolder(items[0]);
+  }
+
+  _openFile(dl) {
+    const path = this._downloadPath(dl);
+    window.appAPI?.openFile(path).catch(error => {
+      this.notifications.show(`Could not open file: ${error.message || error}`, 'error');
     });
   }
 
-  _downloadPath(dl) {
-    if (!dl) return '';
-    const separator = (dl.saveDir || '').includes('\\') ? '\\' : '/';
-    return dl.saveDir ? `${dl.saveDir.replace(/[\\/]$/, '')}${separator}${dl.filename}` : (dl.filename || '');
+  _openFolder(dl) {
+    const target = dl?.saveDir || this.settings?.downloadDir || '';
+    window.appAPI?.openFolder(target).catch(error => {
+      this.notifications.show(`Could not open folder: ${error.message || error}`, 'error');
+    });
   }
 
-  _updateDownloadCard(dl) {
-    const card = document.getElementById(`dl-item-${dl.id}`);
-    if (!card) {
-      if (this.getFilteredDownloads().some((item) => item.id === dl.id)) {
-        this.renderDownloads();
-      }
+  _openDefaultFolder() {
+    const folder = this.settings?.downloadDir || '';
+    if (!folder) {
+      this.notifications.show('No download folder is configured yet', 'warning');
       return;
     }
-
-    // A status, category, filename, or search change can remove the item from
-    // the active view. Rebuild the list instead of leaving a stale card.
-    if (!this.getFilteredDownloads().some((item) => item.id === dl.id)) {
-      this.renderDownloads();
-      return;
-    }
-
-    const progress = Math.min(100, Math.max(0, Math.round(dl.progress || 0)));
-    const isDownloading = dl.status === 'downloading';
-    const totalSize = Number(dl.totalSize) || 0;
-    const downloadedSize = Number(dl.downloadedSize) || 0;
-    const hasKnownTotal = totalSize > 0 && totalSize >= downloadedSize;
-    const hasDownloadedBytes = downloadedSize > 0;
-    const isIndeterminate = isDownloading && (!hasKnownTotal || !hasDownloadedBytes);
-
-    // Update category icon and filename
-    const iconEl = card.querySelector('.dl-icon');
-    if (iconEl) {
-      iconEl.textContent = this.getCategoryIcon(dl);
-    }
-    const nameEl = card.querySelector('.dl-filename');
-    if (nameEl && dl.filename && nameEl.textContent !== dl.filename) {
-      nameEl.textContent = dl.filename;
-      nameEl.title = dl.filename;
-    }
-
-    // Segments are discovered after the probe completes; rebuild the card
-    // once when their count changes so the detail rows exist.
-    if (dl.segments && dl.segments.length !== card.querySelectorAll('.dl-segment').length) {
-      this.renderDownloads();
-      return;
-    }
-
-    // Update status badge
-    const statusEl = card.querySelector('.dl-status');
-    if (statusEl) {
-      statusEl.className = `dl-status ${dl.status}`;
-      statusEl.textContent = dl.stage || dl.status;
-    }
-
-    // Update action buttons (Pause/Resume/Open) if status changed
-    if (card.dataset.status !== dl.status) {
-      this._renderCardActions(card, dl);
-    }
-
-    // Update progress bar
-    const barEl = card.querySelector('.dl-progress-bar');
-    if (barEl) {
-      barEl.style.width = `${isIndeterminate ? 35 : progress}%`;
-      if (isDownloading) barEl.classList.add('active');
-      else barEl.classList.remove('active');
-      barEl.classList.toggle('indeterminate', isIndeterminate);
-    }
-
-    const pctEl = card.querySelector('.dl-progress-pct');
-    if (pctEl) {
-      pctEl.textContent = isIndeterminate
-        ? (hasDownloadedBytes ? 'Working' : 'Starting')
-        : `${progress}%`;
-    }
-
-    // Update details (size, speed, eta)
-    const sizeEl = card.querySelector('.dl-size');
-    if (sizeEl) {
-      sizeEl.textContent = `${this.formatBytes(downloadedSize)} / ${hasKnownTotal ? this.formatBytes(totalSize) : 'Size unknown'}`;
-    }
-
-    const speedEl = card.querySelector('.dl-speed');
-    if (speedEl) speedEl.textContent = isDownloading ? this.formatSpeed(dl.speed || 0) : '';
-
-    const etaEl = card.querySelector('.dl-eta');
-    if (etaEl) {
-      const remaining = totalSize - downloadedSize;
-      etaEl.textContent = isDownloading && dl.speed > 0 && hasKnownTotal && remaining > 0
-        ? `ETA: ${this.formatEta(remaining, dl.speed)}`
-        : '';
-    }
-
-    // Update segments if open
-    if (dl.segments) {
-      const segFills = card.querySelectorAll('.dl-segment-fill');
-      const segPcts = card.querySelectorAll('.dl-segment-pct');
-      dl.segments.forEach((seg, i) => {
-        if (segFills[i]) {
-          const segTotal = ((seg.end - seg.start) + 1) || 1;
-          const p = Math.min(100, Math.max(0, Math.round(((seg.downloaded || 0) / segTotal) * 100)));
-          segFills[i].style.width = `${p}%`;
-          if (segPcts[i]) segPcts[i].textContent = `${p}%`;
-        }
-      });
-    }
+    window.appAPI?.openFolder(folder).catch(error => {
+      this.notifications.show(`Could not open folder: ${error.message || error}`, 'error');
+    });
   }
 
   _showContextMenuForDownload(dl, x, y) {
-    const filePath = this._downloadPath(dl);
+    const canResume = ['paused', 'error', 'queued', 'cancelled'].includes(dl.status);
+    const canStop = !['complete', 'cancelled'].includes(dl.status);
+    const isComplete = dl.status === 'complete';
+
     const items = [
-      {
-        label: 'Open File',
-        icon: '📄',
-        disabled: dl.status !== 'complete',
-        action: () => window.appAPI?.openFile(filePath).catch((error) => {
-          this.notifications.show(`Could not open file: ${error.message || error}`, 'error');
-        })
-      },
-      {
-        label: 'Open Folder',
-        icon: '📁',
-        action: () => {
-          const targetDir = dl.saveDir || this.settings?.downloadDir || '';
-          window.appAPI?.openFolder(targetDir).catch((error) => {
-            this.notifications.show(`Could not open folder: ${error.message || error}`, 'error');
-          });
-        }
-      },
+      { label: 'Open file', icon: '', disabled: !isComplete, action: () => this._openFile(dl), shortcut: 'Enter' },
+      { label: 'Open folder', icon: '', action: () => this._openFolder(dl) },
       { separator: true },
-      {
-        label: 'Pause Download',
-        icon: '⏸️',
-        disabled: dl.status !== 'downloading',
-        action: () => window.appAPI?.pauseDownload(dl.id)
-      },
-      {
-        label: 'Resume Download',
-        icon: '▶️',
-        disabled: !['paused', 'error', 'queued'].includes(dl.status),
-        action: () => window.appAPI?.resumeDownload(dl.id)
-      },
-      {
-        label: 'Stop Download',
-        icon: '⏹️',
-        disabled: ['complete', 'cancelled'].includes(dl.status),
-        action: () => window.appAPI?.cancelDownload(dl.id)
-      },
+      { label: 'Resume', icon: '', disabled: !canResume, action: () => this._resumeDownload(dl) },
+      { label: 'Stop', icon: '', disabled: !canStop, action: () => window.appAPI?.cancelDownload(dl.id).catch(error => this.notifications.show(`Could not stop download: ${error.message || error}`, 'error')) },
+      { label: 'Delete', icon: '', action: () => this._deleteDownload(dl), shortcut: 'Del' },
       { separator: true },
-      {
-        label: 'Copy Download Link',
-        icon: '🔗',
-        action: async () => {
-          try {
-            await navigator.clipboard.writeText(dl.url);
-            this.notifications.show('URL copied to clipboard', 'info');
-          } catch {
-            this.notifications.show('Could not copy the URL', 'error');
-          }
+      { label: 'Copy download link', icon: '', action: async () => {
+        try {
+          await navigator.clipboard.writeText(dl.url);
+          this.notifications.show('Download link copied to the clipboard', 'info');
+        } catch {
+          this.notifications.show('Could not copy the download link', 'error');
         }
-      },
-      { separator: true },
-      {
-        label: 'Delete from List',
-        icon: '🗑️',
-        action: async () => {
-          try {
-            await window.appAPI?.deleteDownload(dl.id);
-            this.downloads.delete(dl.id);
-            this.renderDownloads();
-            this._updateSidebarBadges();
-            this._updateStatusBar();
-          } catch (error) {
-            this.notifications.show(`Could not delete download: ${error.message || error}`, 'error');
-          }
-        }
-      }
+      } },
+      { label: 'Download properties...', icon: '', action: () => this._showProperties(dl) }
     ];
 
     this.contextMenu.show(x, y, items);
   }
 
+  async _deleteDownload(dl) {
+    if (!confirm(`Remove "${dl.filename || 'this download'}" from the download list?`)) return;
+    try {
+      await window.appAPI?.deleteDownload(dl.id);
+      this.downloads.delete(dl.id);
+      this.selectedIds.delete(dl.id);
+      delete this.descriptions[dl.id];
+      this._saveDescriptions();
+      this.renderDownloads();
+      this._updateSidebarBadges();
+      this._updateStatusBar();
+    } catch (error) {
+      this.notifications.show(`Could not delete download: ${error.message || error}`, 'error');
+    }
+  }
+
+  _showProperties(dl) {
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay open';
+    overlay.innerHTML = `
+      <div class="modal idm-dialog dialog-properties">
+        <div class="dialog-titlebar">
+          <span>Download properties</span>
+          <button class="dialog-close" data-props-close title="Close">&times;</button>
+        </div>
+        <div class="dialog-body">
+          <div class="property-grid">
+            <span>File name:</span><strong>${this.escapeHtml(dl.filename || 'Unknown')}</strong>
+            <span>URL:</span><strong class="property-url">${this.escapeHtml(dl.url || '')}</strong>
+            <span>Save to:</span><strong>${this.escapeHtml(dl.saveDir || '')}</strong>
+            <span>Status:</span><strong>${this.escapeHtml(dl.status || '')}</strong>
+            <span>Size:</span><strong>${this.escapeHtml(this.formatBytes(dl.totalSize || dl.downloadedSize || 0))}</strong>
+            <span>Downloaded:</span><strong>${this.escapeHtml(this.formatBytes(dl.downloadedSize || 0))}</strong>
+            <span>Connections:</span><strong>${(dl.segments && dl.segments.length) || dl.maxSegments || 1}</strong>
+            <span>Date added:</span><strong>${this.escapeHtml(this.formatDate(dl.dateAdded))}</strong>
+            <span>Date completed:</span><strong>${this.escapeHtml(this.formatDate(dl.dateCompleted))}</strong>
+            <span>Checksum:</span><strong>${dl.expectedSha256 ? (dl.hashVerified ? 'SHA-256 verified' : 'SHA-256 not verified') : 'Not set'}</strong>
+          </div>
+        </div>
+        <div class="dialog-footer">
+          <button class="btn btn-primary" data-props-close>OK</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelectorAll('[data-props-close]').forEach(button => button.addEventListener('click', close));
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+  }
+
   /* ─────────────────────────────────────────────────────────────
-     MODAL CONTROLS
+     ADD DOWNLOAD DIALOG
      ───────────────────────────────────────────────────────────── */
-  showAddModal(prefillUrl = '') {
-    this.dom.modalAdd.classList.add('open');
+  _handleClipboardUrl(data) {
+    const url = (data?.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) return;
+    for (const download of this.downloads.values()) {
+      if (download.url === url) return;
+    }
+    if (document.querySelector('.modal-overlay.open')) {
+      if (
+        this.dom.modalAdd?.classList.contains('open') &&
+        !this.dom.inputUrl.value.trim()
+      ) {
+        this.dom.inputUrl.value = url;
+        this.filenameAuto = true;
+        this._handleUrlInput();
+        this.dom.inputUrl.focus();
+      }
+      return;
+    }
+    this.showAddModal(url);
+    this.dom.inputUrl.select();
+    this.notifications.show('Download link detected in the clipboard', 'info', 3500);
+  }
+
+  showAddModal(prefillUrl = '', schedule = false) {
+    this.dom.modalAdd?.classList.add('open');
+    this.filenameAuto = true;
     this.dom.inputUrl.value = prefillUrl;
     this.dom.inputFilename.value = '';
-    this.filenameAuto = true;
-    if (this.dom.inputSha256) this.dom.inputSha256.value = '';
-    if (this.dom.inputSaveDir && !this.dom.inputSaveDir.value) {
-      this.dom.inputSaveDir.value = this.settings?.downloadDir || '';
-    }
+    this.dom.inputDescription.value = '';
+    this.dom.inputSha256.value = '';
+    this.dom.inputSavePath.value = this._defaultSavePath('');
+
+    const segments = Math.max(1, Math.min(32, Number(this.settings?.maxSegments) || 8));
     if (this.dom.inputSegments) {
-      const segments = Math.max(1, Math.min(32, Number(this.settings?.maxSegments) || 8));
       this.dom.inputSegments.value = segments;
       if (this.dom.valSegments) this.dom.valSegments.textContent = segments;
     }
-    if (this.dom.chkSchedule) {
-      this.dom.chkSchedule.checked = false;
-      this.dom.scheduleTimeWrap.style.display = 'none';
-      this.dom.inputScheduleTime.value = '';
-    }
-    if (this.dom.chkStartImmediate) this.dom.chkStartImmediate.checked = true;
+
+    if (this.dom.chkSchedule) this.dom.chkSchedule.checked = !!schedule;
+    this._toggleSchedule(!!schedule);
+    if (!schedule) this.dom.inputScheduleTime.value = '';
+
     if (prefillUrl) this._handleUrlInput();
     this.dom.inputUrl.focus();
   }
 
-  showExtensionModal() {
-    this.dom.modalExtension?.classList.add('open');
-  }
-
-  showSettingsModal() {
-    this._applySettingsToUi();
-    this.dom.modalSettings?.classList.add('open');
-  }
-
-  async _saveSettings() {
-    const folder = this.dom.setDownloadDir?.value.trim() || this.settings?.downloadDir || '';
-    const maxConcurrent = Math.max(1, Math.min(10, parseInt(this.dom.setMaxConcurrent?.value, 10) || 3));
-    const maxSegments = Math.max(1, Math.min(32, parseInt(this.dom.setDefaultSegments?.value, 10) || 8));
-    const speedLimitKb = Math.max(0, parseInt(this.dom.setSpeedLimit?.value, 10) || 0);
-
-    const updated = {
-      ...this.settings,
-      downloadDir: folder,
-      maxConcurrent,
-      maxSegments,
-      speedLimit: speedLimitKb * 1024,
-      notifications: !!this.dom.setNotifications?.checked,
-      startMinimized: !!this.dom.setMinToTray?.checked,
-      closeToTray: !!this.dom.setCloseToTray?.checked,
-      startWithWindows: !!this.dom.setStartWithWindows?.checked,
-      shutdownAfterComplete: !!this.dom.setShutdown?.checked,
-      updateFeedUrl: this.dom.setUpdateFeedUrl ? this.dom.setUpdateFeedUrl.value.trim() : (this.settings?.updateFeedUrl || 'https://gist.githubusercontent.com/Harry2210/d461b829673780c2340d6e54b85d51a9/raw/Syntax%2520downloader%2520version.json'),
-      autoCheckUpdates: this.dom.setAutoCheckUpdates ? !!this.dom.setAutoCheckUpdates.checked : (this.settings?.autoCheckUpdates !== false),
-      theme: this.theme
-    };
-
-    const button = this.dom.btnSaveSettings;
-    if (button) button.disabled = true;
-    try {
-      this.settings = await window.appAPI?.updateSettings(updated) || updated;
-      this._applySettingsToUi();
-      if (this.dom.inputSaveDir) this.dom.inputSaveDir.value = folder;
-      this._closeModal('modalSettings');
-      this.notifications.show('Settings saved', 'success');
-    } catch (error) {
-      this.notifications.show(`Could not save settings: ${error.message || error}`, 'error');
-    } finally {
-      if (button) button.disabled = false;
+  _toggleSchedule(show) {
+    if (!this.dom.scheduleTimeWrap) return;
+    this.dom.scheduleTimeWrap.classList.toggle('visible', show);
+    this.dom.scheduleTimeWrap.style.display = show ? 'grid' : 'none';
+    if (show && !this.dom.inputScheduleTime.value) {
+      const date = new Date(Date.now() + 3600000);
+      date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+      this.dom.inputScheduleTime.value = date.toISOString().slice(0, 16);
     }
   }
 
-  _closeModal(modalId) {
-    const el = document.getElementById(modalId);
-    if (el) el.classList.remove('open');
+  _defaultSaveDir() {
+    return (this.settings?.downloadDir || '').replace(/[\\/]+$/, '');
+  }
+
+  _categoryFolderFor(filename) {
+    if (this.settings?.organizeByCategory === false) return '';
+    const match = String(filename || '').toLowerCase().match(/\.[a-z0-9]+$/);
+    if (!match) return '';
+    const extension = match[0];
+    const categories = this.settings?.categories || {};
+    for (const entry of Object.values(categories)) {
+      const extensions = Array.isArray(entry?.extensions) ? entry.extensions : [];
+      if (extensions.some(ext => String(ext).toLowerCase() === extension)) {
+        return entry.dir || entry.name || '';
+      }
+    }
+    return categories.other?.dir || 'Other';
+  }
+
+  _defaultSavePath(filename) {
+    const base = this._defaultSaveDir();
+    const folder = filename ? this._categoryFolderFor(filename) : '';
+    const directory = folder ? this._joinPath(base, folder) : base;
+    return this._joinPath(directory, filename || '');
+  }
+
+  _joinPath(directory, filename) {
+    if (!directory) return filename || '';
+    if (!filename) return directory + (directory.includes('\\') ? '\\' : '/');
+    const separator = directory.includes('\\') ? '\\' : '/';
+    return directory.replace(/[\\/]+$/, '') + separator + filename;
+  }
+
+  _pathBasename(path) {
+    if (!path) return '';
+    const normalized = path.replace(/\//g, '\\');
+    const index = normalized.lastIndexOf('\\');
+    return index >= 0 ? normalized.slice(index + 1) : normalized;
   }
 
   _handleUrlInput() {
@@ -1187,9 +1307,10 @@ class SyntaxDownloaderApp {
       const name = decodeURIComponent(parsed.pathname.split('/').pop().split('?')[0]);
       if (name) {
         this.dom.inputFilename.value = name;
+        this.dom.inputSavePath.value = this._defaultSavePath(name);
       }
     } catch {
-      // not a valid URL yet
+      // The URL is still incomplete.
     }
   }
 
@@ -1212,19 +1333,33 @@ class SyntaxDownloaderApp {
       return;
     }
 
-    const typedFilename = this.dom.inputFilename.value.trim();
-    // When the filename was auto-filled from the URL, leave it unlocked so the
-    // backend can adopt a better name from Content-Disposition.
+    const savePath = this.dom.inputSavePath.value.trim();
+    let saveDir = this._defaultSaveDir();
+    let pathFilename = '';
+    if (savePath) {
+      const normalized = savePath.replace(/\//g, '\\');
+      const lastSlash = normalized.lastIndexOf('\\');
+      if (lastSlash >= 0) {
+        saveDir = normalized.slice(0, lastSlash);
+        pathFilename = normalized.slice(lastSlash + 1);
+      } else {
+        pathFilename = normalized;
+      }
+    }
+
+    const typedFilename = (pathFilename || this.dom.inputFilename.value.trim()).trim();
+    if (!this.filenameAuto && !typedFilename) {
+      this.notifications.show('Please enter a file name', 'warning');
+      return;
+    }
     const filename = this.filenameAuto ? '' : typedFilename;
-    const saveDir = this.dom.inputSaveDir.value.trim();
     const maxSegments = Math.max(1, Math.min(32, parseInt(this.dom.inputSegments.value, 10) || 8));
-    const sha256 = (this.dom.inputSha256?.value || '').trim();
+    const sha256 = (this.dom.inputSha256.value || '').trim();
     if (sha256 && !/^[a-f0-9]{64}$/i.test(sha256)) {
       this.notifications.show('The SHA-256 value must be 64 hexadecimal characters', 'warning');
       return;
     }
 
-    const startImmediate = this.dom.chkStartImmediate ? !!this.dom.chkStartImmediate.checked : true;
     const isScheduled = !!this.dom.chkSchedule?.checked;
     const scheduleValue = isScheduled ? (this.dom.inputScheduleTime?.value || '') : '';
     if (isScheduled) {
@@ -1238,12 +1373,14 @@ class SyntaxDownloaderApp {
       }
     }
 
+    const description = (this.dom.inputDescription.value || '').trim();
     const button = this.dom.btnConfirmAdd;
     if (button) button.disabled = true;
+
     try {
       const dl = await window.appAPI?.addDownload(url, filename, saveDir, {
         maxSegments,
-        startImmediate: !isScheduled && startImmediate,
+        startImmediate: !isScheduled,
         scheduleTime: isScheduled ? scheduleValue : null,
         sha256
       });
@@ -1253,88 +1390,201 @@ class SyntaxDownloaderApp {
 
       if (dl) {
         this.downloads.set(dl.id, dl);
+        if (description) {
+          this.descriptions[dl.id] = description;
+          this._saveDescriptions();
+        }
         this.renderDownloads();
         this._updateSidebarBadges();
         this._updateStatusBar();
+      } else {
+        await this._loadDownloads();
       }
-    } catch (err) {
-      this.notifications.show(`Error starting download: ${err.message || err}`, 'error');
+    } catch (error) {
+      this.notifications.show(`Error starting download: ${error.message || error}`, 'error');
     } finally {
       if (button) button.disabled = false;
     }
   }
 
   /* ─────────────────────────────────────────────────────────────
-     STATS & BADGES
+     OPTIONS DIALOG
      ───────────────────────────────────────────────────────────── */
-  async _runBulkAction(method, successMessage) {
-    if (!window.appAPI) return;
-    try {
-      await window.appAPI[method]();
-      this.notifications.show(successMessage, 'info');
-    } catch (error) {
-      this.notifications.show(`Action failed: ${error.message || error}`, 'error');
-    } finally {
-      await this._loadDownloads();
-    }
+  showOptionsModal() {
+    this._applySettingsToUi();
+    this.dom.modalOptions?.classList.add('open');
   }
 
-  _updateSidebarBadges() {
-    const all = Array.from(this.downloads.values());
-    const count = (fn) => all.filter(fn).length;
+  async _saveSettings() {
+    const folder = this.dom.setDownloadDir?.value.trim() || this.settings?.downloadDir || '';
+    const maxConcurrent = Math.max(1, Math.min(10, parseInt(this.dom.setMaxConcurrent?.value, 10) || 3));
+    const maxSegments = Math.max(1, Math.min(32, parseInt(this.dom.setDefaultSegments?.value, 10) || 8));
+    const speedLimitKb = Math.max(0, parseInt(this.dom.setSpeedLimit?.value, 10) || 0);
 
-    const setBadge = (el, n) => {
-      if (el) el.textContent = n > 0 ? n : '';
+    const updated = {
+      ...this.settings,
+      downloadDir: folder,
+      maxConcurrent,
+      maxSegments,
+      speedLimit: speedLimitKb * 1024,
+      notifications: !!this.dom.setNotifications?.checked,
+      clipboardMonitoring: !!this.dom.setClipboardMonitor?.checked,
+      organizeByCategory: this.dom.setOrganizeByCategory
+        ? !!this.dom.setOrganizeByCategory.checked
+        : this.settings?.organizeByCategory !== false,
+      startMinimized: !!this.dom.setMinToTray?.checked,
+      closeToTray: !!this.dom.setCloseToTray?.checked,
+      startWithWindows: !!this.dom.setStartWithWindows?.checked,
+      shutdownAfterComplete: !!this.dom.setShutdown?.checked,
+      updateFeedUrl: this.dom.setUpdateFeedUrl ? this.dom.setUpdateFeedUrl.value.trim() : (this.settings?.updateFeedUrl || DEFAULT_UPDATE_FEED),
+      autoCheckUpdates: this.dom.setAutoCheckUpdates ? !!this.dom.setAutoCheckUpdates.checked : (this.settings?.autoCheckUpdates !== false),
+      theme: 'light'
     };
 
-    setBadge(this.dom.badgeAll, all.length);
-    setBadge(this.dom.badgeDownloading, count(d => d.status === 'downloading' || d.status === 'queued'));
-    setBadge(this.dom.badgeCompleted, count(d => d.status === 'complete'));
-    setBadge(this.dom.badgeScheduled, count(d => d.status === 'scheduled'));
-
-    setBadge(this.dom.badgeVideos, count(d => this.getCategory(d) === 'Videos'));
-    setBadge(this.dom.badgeMusic, count(d => this.getCategory(d) === 'Music'));
-    setBadge(this.dom.badgeDocuments, count(d => this.getCategory(d) === 'Documents'));
-    setBadge(this.dom.badgePrograms, count(d => this.getCategory(d) === 'Programs'));
-    setBadge(this.dom.badgeCompressed, count(d => this.getCategory(d) === 'Compressed'));
-    setBadge(this.dom.badgeImages, count(d => this.getCategory(d) === 'Images'));
-    setBadge(this.dom.badgeOther, count(d => this.getCategory(d) === 'Other'));
+    const button = this.dom.btnSaveSettings;
+    if (button) button.disabled = true;
+    try {
+      this.settings = await window.appAPI?.updateSettings(updated) || updated;
+      if (window.appAPI?.setClipboardMonitoring) {
+        await window.appAPI.setClipboardMonitoring(!!updated.clipboardMonitoring).catch(() => {});
+      }
+      this._applySettingsToUi();
+      this._closeModal('modalOptions');
+      this.notifications.show('Options saved', 'success');
+    } catch (error) {
+      this.notifications.show(`Could not save options: ${error.message || error}`, 'error');
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
-  _updateStatusBar() {
-    const all = Array.from(this.downloads.values());
-    const active = all.filter(d => d.status === 'downloading');
-
-    if (this.dom.statusActiveCount) {
-      this.dom.statusActiveCount.textContent = active.length;
+  _renderFileTypes() {
+    if (!this.dom.fileTypesList) return;
+    const categories = this.settings?.categories || {};
+    const entries = Object.values(categories);
+    if (!entries.length) {
+      this.dom.fileTypesList.innerHTML = '<div class="form-hint" style="margin-left:0;">No categories are configured.</div>';
+      return;
     }
+    this.dom.fileTypesList.innerHTML = entries.map(category => {
+      const extensions = (category.extensions || []).join('  ') || 'Any other file';
+      return `<div class="filetype-row"><div class="filetype-name">${this.escapeHtml(category.name || 'Other')}</div><div class="filetype-ext">${this.escapeHtml(extensions)}</div></div>`;
+    }).join('');
+  }
 
-    if (this.dom.statusCurrentSpeed) {
-      this.dom.statusCurrentSpeed.textContent = this.formatSpeed(this.currentSpeed);
+  /* ─────────────────────────────────────────────────────────────
+     EXTENSION / ABOUT / HISTORY
+     ───────────────────────────────────────────────────────────── */
+  showExtensionModal() {
+    this.dom.modalExtension?.classList.add('open');
+  }
+
+  _showAbout() {
+    if (this.dom.aboutVersion) this.dom.aboutVersion.textContent = `Version ${APP_VERSION}`;
+    this.dom.modalAbout?.classList.add('open');
+  }
+
+  async _exportHistory() {
+    try {
+      const result = await window.appAPI?.showSaveFileDialog({
+        title: 'Export Download History',
+        defaultPath: 'syntax-downloads.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      });
+      if (!result || result.canceled || !result.filePath) return;
+      const exported = await window.appAPI?.exportDownloads(result.filePath);
+      this.notifications.show(`Exported ${exported?.count ?? 0} download(s)`, 'success');
+    } catch (error) {
+      this.notifications.show(`Could not export history: ${error.message || error}`, 'error');
     }
+  }
 
-    if (this.dom.statusConnectionText) {
-      this.dom.statusConnectionText.textContent = this.backendReady ? 'Connected' : 'Connecting...';
-    }
-    if (this.dom.statusDotIndicator) {
-      this.dom.statusDotIndicator.classList.toggle('idle', !this.backendReady);
-    }
-
-    let todayBytes = 0;
-    const today = new Date().toDateString();
-    all.forEach(d => {
-      if (d.status === 'complete' && d.dateCompleted && new Date(d.dateCompleted).toDateString() === today) {
-        todayBytes += (d.totalSize || d.downloadedSize || 0);
-      }
-    });
-
-    if (this.dom.statusTodayDownloaded) {
-      this.dom.statusTodayDownloaded.textContent = this.formatBytes(todayBytes);
+  async _importHistory() {
+    try {
+      const result = await window.appAPI?.showOpenDialog({
+        title: 'Import Download History',
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      });
+      if (!result || result.canceled || !result.filePaths?.[0]) return;
+      const imported = await window.appAPI?.importDownloads(result.filePaths[0]);
+      await this._loadDownloads();
+      this.notifications.show(`Imported ${imported?.count ?? 0} download(s)`, 'success');
+    } catch (error) {
+      this.notifications.show(`Could not import history: ${error.message || error}`, 'error');
     }
   }
 
   /* ─────────────────────────────────────────────────────────────
-     FORMATTERS
+     STATUS & BADGES
+     ───────────────────────────────────────────────────────────── */
+  _updateSidebarBadges() {
+    const all = Array.from(this.downloads.values());
+    const count = (predicate) => all.filter(predicate).length;
+    const setBadge = (element, value) => {
+      if (element) element.textContent = value > 0 ? value : '';
+    };
+
+    const unfinished = count(dl => this._isUnfinished(dl));
+
+    setBadge(this.dom.badgeAll, all.length);
+    setBadge(this.dom.badgeDownloading, unfinished);
+    setBadge(this.dom.badgeCompleted, count(dl => dl.status === 'complete'));
+    setBadge(this.dom.badgeScheduled, count(dl => dl.status === 'scheduled'));
+    setBadge(this.dom.badgeMainQueue, unfinished);
+    setBadge(this.dom.badgeQueues, unfinished);
+    setBadge(this.dom.badgeCategories, all.length);
+
+    setBadge(this.dom.badgeVideos, count(dl => this.getCategory(dl) === 'Videos'));
+    setBadge(this.dom.badgeMusic, count(dl => this.getCategory(dl) === 'Music'));
+    setBadge(this.dom.badgeDocuments, count(dl => this.getCategory(dl) === 'Documents'));
+    setBadge(this.dom.badgePrograms, count(dl => this.getCategory(dl) === 'Programs'));
+    setBadge(this.dom.badgeCompressed, count(dl => this.getCategory(dl) === 'Compressed'));
+    setBadge(this.dom.badgeImages, count(dl => this.getCategory(dl) === 'Images'));
+    setBadge(this.dom.badgeOther, count(dl => this.getCategory(dl) === 'Other'));
+  }
+
+  _updateStatusBar() {
+    const all = Array.from(this.downloads.values());
+    const active = all.filter(dl => dl.status === 'downloading');
+    const queued = all.filter(dl => dl.status === 'queued');
+    const completed = all.filter(dl => dl.status === 'complete');
+
+    if (this.dom.statusActiveCount) this.dom.statusActiveCount.textContent = active.length;
+    if (this.dom.statusQueuedCount) this.dom.statusQueuedCount.textContent = queued.length;
+    if (this.dom.statusCompletedCount) this.dom.statusCompletedCount.textContent = completed.length;
+    if (this.dom.statusTotalCount) this.dom.statusTotalCount.textContent = all.length;
+
+    if (this.dom.statusCurrentSpeed) {
+      this.dom.statusCurrentSpeed.textContent = this.formatSpeed(this.currentSpeed);
+    }
+    if (this.dom.statusConnectionText) {
+      this.dom.statusConnectionText.textContent = this.backendReady ? 'Ready' : 'Connecting...';
+    }
+
+    let todayBytes = 0;
+    const today = new Date().toDateString();
+    all.forEach(dl => {
+      if (dl.status === 'complete' && dl.dateCompleted && new Date(dl.dateCompleted).toDateString() === today) {
+        todayBytes += (Number(dl.totalSize) || Number(dl.downloadedSize) || 0);
+      }
+    });
+    if (this.dom.statusTodayDownloaded) {
+      this.dom.statusTodayDownloaded.textContent = this.formatBytes(todayBytes);
+    }
+
+    document.title = `Syntax Downloader - ${all.length} download${all.length === 1 ? '' : 's'}`;
+  }
+
+  /* ─────────────────────────────────────────────────────────────
+     MODALS
+     ───────────────────────────────────────────────────────────── */
+  _closeModal(modalId) {
+    const element = document.getElementById(modalId);
+    if (element) element.classList.remove('open');
+  }
+
+  /* ─────────────────────────────────────────────────────────────
+     FORMATTERS & HELPERS
      ───────────────────────────────────────────────────────────── */
   escapeHtml(value) {
     return String(value ?? '')
@@ -1346,40 +1596,77 @@ class SyntaxDownloaderApp {
   }
 
   formatBytes(bytes) {
-    if (!bytes || isNaN(bytes) || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+    const value = Number(bytes) || 0;
+    if (value <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    const index = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)));
+    return `${parseFloat((value / Math.pow(1024, index)).toFixed(1))} ${units[index]}`;
   }
 
-  formatSpeed(bytesPerSec) {
-    if (!bytesPerSec || bytesPerSec <= 0) return '0 KB/s';
-    return this.formatBytes(bytesPerSec) + '/s';
+  formatSpeed(bytesPerSecond) {
+    const value = Number(bytesPerSecond) || 0;
+    if (value <= 0) return '0 KB/s';
+    return `${this.formatBytes(value)}/s`;
   }
 
   formatEta(remainingBytes, speed) {
-    if (!speed || speed <= 0 || !remainingBytes || remainingBytes <= 0) return '--:--';
-    const sec = Math.round(remainingBytes / speed);
-    if (sec < 60) return `${sec}s`;
-    const min = Math.floor(sec / 60);
-    const s = sec % 60;
-    if (min < 60) return `${min}m ${s}s`;
-    const hrs = Math.floor(min / 60);
-    const m = min % 60;
-    return `${hrs}h ${m}m`;
+    if (!speed || speed <= 0 || !remainingBytes || remainingBytes <= 0) return '--:--:--';
+    const seconds = Math.round(remainingBytes / speed);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+    return [hours, minutes, secs].map(part => String(part).padStart(2, '0')).join(':');
   }
 
+  formatDate(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return date.toLocaleString();
+  }
+
+  _downloadPath(dl) {
+    if (!dl) return '';
+    if (!dl.saveDir) return dl.filename || '';
+    return this._joinPath(dl.saveDir, dl.filename || '');
+  }
+
+  _cssEscape(value) {
+    if (window.CSS?.escape) return CSS.escape(String(value));
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  _loadDescriptions() {
+    try {
+      const raw = localStorage.getItem(DESCRIPTION_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _saveDescriptions() {
+    try {
+      localStorage.setItem(DESCRIPTION_STORAGE_KEY, JSON.stringify(this.descriptions));
+    } catch {
+      // Descriptions are a convenience; ignore storage failures.
+    }
+  }
+
+  /* ─────────────────────────────────────────────────────────────
+     UPDATE CHECK
+     ───────────────────────────────────────────────────────────── */
   _isVersionNewer(remote, current) {
-    const parse = v => (v || '').replace(/^[vV]/, '').split(/[+-]/)[0].split('.').map(n => parseInt(n, 10) || 0);
-    const r = parse(remote);
-    const c = parse(current);
-    const len = Math.max(r.length, c.length);
-    for (let i = 0; i < len; i++) {
-      const rVal = r[i] || 0;
-      const cVal = c[i] || 0;
-      if (rVal > cVal) return true;
-      if (rVal < cVal) return false;
+    const parse = value => (value || '').replace(/^[vV]/, '').split(/[+-]/)[0].split('.').map(number => parseInt(number, 10) || 0);
+    const remoteParts = parse(remote);
+    const currentParts = parse(current);
+    const length = Math.max(remoteParts.length, currentParts.length);
+    for (let i = 0; i < length; i++) {
+      const remoteValue = remoteParts[i] || 0;
+      const currentValue = currentParts[i] || 0;
+      if (remoteValue > currentValue) return true;
+      if (remoteValue < currentValue) return false;
     }
     return false;
   }
@@ -1390,18 +1677,18 @@ class SyntaxDownloaderApp {
       this.dom.btnCheckUpdates.textContent = 'Checking...';
     }
     try {
-      let res = null;
+      let result = null;
 
-      // 1. Try frontend fetch (WebView2 Happy Eyeballs & direct CDN access)
+      // Try the frontend first so the WebView can use its own network stack.
       try {
-        const feedUrl = (this.settings?.updateFeedUrl || 'https://gist.githubusercontent.com/Harry2210/d461b829673780c2340d6e54b85d51a9/raw/Syntax%2520downloader%2520version.json').trim();
+        const feedUrl = (this.settings?.updateFeedUrl || DEFAULT_UPDATE_FEED).trim();
         let clean = feedUrl.replace(/ /g, '%20');
-        const rawIdx = clean.indexOf('/raw/');
-        if (rawIdx !== -1 && clean.includes('gist.githubusercontent.com')) {
-          const afterRaw = clean.slice(rawIdx + 5);
-          const slashIdx = afterRaw.indexOf('/');
-          if (slashIdx === 40) {
-            clean = clean.slice(0, rawIdx) + '/raw/' + afterRaw.slice(slashIdx + 1);
+        const rawIndex = clean.indexOf('/raw/');
+        if (rawIndex !== -1 && clean.includes('gist.githubusercontent.com')) {
+          const afterRaw = clean.slice(rawIndex + 5);
+          const slashIndex = afterRaw.indexOf('/');
+          if (slashIndex === 40) {
+            clean = clean.slice(0, rawIndex) + '/raw/' + afterRaw.slice(slashIndex + 1);
           }
         }
         if (clean.includes('gist.githubusercontent.com') && clean.includes('Syntax%20downloader') && !clean.includes('Syntax%2520downloader')) {
@@ -1410,15 +1697,14 @@ class SyntaxDownloaderApp {
         const targetUrl = `${clean}${clean.includes('?') ? '&' : '?'}_t=${Date.now()}`;
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 5000);
-        const resp = await fetch(targetUrl, { signal: controller.signal, cache: 'no-store' });
+        const response = await fetch(targetUrl, { signal: controller.signal, cache: 'no-store' });
         clearTimeout(timeoutId);
-        if (resp.ok) {
-          const payload = await resp.json();
-          const currentVersion = '1.0.0';
+        if (response.ok) {
+          const payload = await response.json();
           const remoteVersion = (payload.version || '').trim();
-          res = {
-            updateAvailable: this._isVersionNewer(remoteVersion, currentVersion),
-            currentVersion,
+          result = {
+            updateAvailable: this._isVersionNewer(remoteVersion, APP_VERSION),
+            currentVersion: APP_VERSION,
             remoteVersion,
             name: payload.name || '',
             pubDate: payload.pub_date || payload.pubDate || '',
@@ -1428,51 +1714,45 @@ class SyntaxDownloaderApp {
             feedUrl: clean
           };
         }
-      } catch (fetchErr) {
-        console.warn('Frontend direct update check failed, attempting backend IPC:', fetchErr);
+      } catch (fetchError) {
+        console.warn('Frontend update check failed, trying the backend:', fetchError);
       }
 
-      // 2. If frontend fetch didn't return, fallback to Rust backend
-      if (!res && window.appAPI?.checkForUpdates) {
-        res = await window.appAPI.checkForUpdates();
+      if (!result && window.appAPI?.checkForUpdates) {
+        result = await window.appAPI.checkForUpdates();
       }
+      if (!result) throw new Error('Could not reach the update server');
 
-      if (!res) {
-        throw new Error('Could not reach update server');
-      }
-
-      this.latestUpdateInfo = res;
-      if (res.updateAvailable) {
+      this.latestUpdateInfo = result;
+      if (result.updateAvailable) {
         if (this.dom.updateModalHeading) {
-          this.dom.updateModalHeading.textContent = res.name || `Syntax Downloader v${res.remoteVersion} is available!`;
+          this.dom.updateModalHeading.textContent = result.name || `Syntax Downloader v${result.remoteVersion} is available.`;
         }
         if (this.dom.updateModalVersions) {
-          this.dom.updateModalVersions.textContent = `Current: v${res.currentVersion} \u2192 Latest: v${res.remoteVersion}`;
+          this.dom.updateModalVersions.textContent = `Current: v${result.currentVersion} \u2192 Latest: v${result.remoteVersion}`;
         }
         if (this.dom.updateModalChangelog) {
-          if (Array.isArray(res.changelog) && res.changelog.length > 0) {
-            this.dom.updateModalChangelog.innerHTML = `<ul style="margin: 0; padding-left: 18px;">${res.changelog.map(item => `<li>${item}</li>`).join('')}</ul>`;
+          if (Array.isArray(result.changelog) && result.changelog.length > 0) {
+            this.dom.updateModalChangelog.innerHTML = `<ul>${result.changelog.map(item => `<li>${this.escapeHtml(item)}</li>`).join('')}</ul>`;
           } else {
-            this.dom.updateModalChangelog.textContent = 'New performance improvements and bug fixes.';
+            this.dom.updateModalChangelog.textContent = 'Performance improvements and bug fixes.';
           }
         }
         this.dom.modalUpdateAvailable?.classList.add('open');
         if (this.dom.updateStatusText) {
-          this.dom.updateStatusText.textContent = `Update available: v${res.remoteVersion}!`;
-          this.dom.updateStatusText.style.color = 'var(--accent-primary)';
+          this.dom.updateStatusText.textContent = `Update available: v${result.remoteVersion}`;
         }
       } else if (manual) {
-        this.notifications?.show(`You're up to date! (v${res?.currentVersion || '1.0.0'})`, 'success');
+        this.notifications?.show(`You're up to date (v${result.currentVersion || APP_VERSION})`, 'success');
         if (this.dom.updateStatusText) {
-          this.dom.updateStatusText.textContent = `You're using the latest version (v${res?.currentVersion || '1.0.0'}).`;
-          this.dom.updateStatusText.style.color = '';
+          this.dom.updateStatusText.textContent = `You're using the latest version (v${result.currentVersion || APP_VERSION}).`;
         }
       }
-    } catch (err) {
+    } catch (error) {
       if (manual) {
-        this.notifications?.show(`Could not check for updates: ${err.message || err}`, 'error');
+        this.notifications?.show(`Could not check for updates: ${error.message || error}`, 'error');
         if (this.dom.updateStatusText) {
-          this.dom.updateStatusText.textContent = `Update check failed: ${err.message || err}`;
+          this.dom.updateStatusText.textContent = `Update check failed: ${error.message || error}`;
         }
       }
     } finally {
@@ -1485,16 +1765,12 @@ class SyntaxDownloaderApp {
 
   _handleDownloadUpdate() {
     const url = this.latestUpdateInfo?.installerUrl || this.latestUpdateInfo?.downloadUrl;
-    if (url) {
-      window.appAPI?.openExternal(url);
-    } else {
-      window.appAPI?.openExternal('https://github.com/Harry2210/Syntax-Downloader/releases/latest');
-    }
+    if (url) window.appAPI?.openExternal(url);
+    else window.appAPI?.openExternal('https://github.com/Harry2210/Syntax-Downloader/releases/latest');
     this._closeModal('modalUpdateAvailable');
   }
 }
 
-// Instantiate and start app on DOM ready
 document.addEventListener('DOMContentLoaded', () => {
   const app = new SyntaxDownloaderApp();
   app.init();

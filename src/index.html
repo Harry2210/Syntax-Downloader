@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,434 +7,601 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
-  <!-- Theme Transition Overlay -->
-  <div class="theme-transition-overlay" id="themeOverlay"></div>
-
-  <!-- App Shell -->
   <div id="app">
-    <!-- Sidebar -->
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-brand" style="display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px 14px;">
-        <span style="font-weight: 700; font-size: 13px; color: var(--accent-primary); letter-spacing: 0.5px;">SYNTAX</span>
-        <span class="app-version-badge" style="font-size: 11px; background: rgba(99, 102, 241, 0.15); color: var(--accent-primary); padding: 2px 7px; border-radius: 10px; font-weight: 600;">v1.0.0</span>
+    <!-- ══════════════ MENU BAR ══════════════ -->
+    <div class="menubar" id="menubar">
+      <div class="menu" data-menu="tasks">
+        <button class="menu-title" type="button"><span class="accel">T</span>asks</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" data-action="add-download"><span class="menu-icon">+</span>Add new download...<span class="menu-shortcut">Ctrl+N</span></button>
+          <button class="menu-item" data-action="schedule-download"><span class="menu-icon">&#9200;</span>Schedule download...<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="start-queue"><span class="menu-icon">&#9654;</span>Start queue<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="stop-queue"><span class="menu-icon">&#9632;</span>Stop queue<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="exit"><span class="menu-icon"></span>Exit<span class="menu-shortcut"></span></button>
+        </div>
       </div>
-      <button class="sidebar-toggle" id="sidebarToggle" title="Toggle Sidebar">
-        <svg viewBox="0 0 24 24" fill="none">
-          <path d="M15 19l-7-7 7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
+
+      <div class="menu" data-menu="file">
+        <button class="menu-title" type="button"><span class="accel">F</span>ile</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" data-action="open-folder"><span class="menu-icon"></span>Open download folder<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="import-history"><span class="menu-icon"></span>Import downloads...<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="export-history"><span class="menu-icon"></span>Export downloads...<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="show-extension"><span class="menu-icon"></span>Browser extension...<span class="menu-shortcut"></span></button>
+        </div>
+      </div>
+
+      <div class="menu" data-menu="downloads">
+        <button class="menu-title" type="button"><span class="accel">D</span>ownloads</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" data-action="resume-selected"><span class="menu-icon"></span>Resume<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="stop-selected"><span class="menu-icon"></span>Stop<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="delete-selected"><span class="menu-icon"></span>Delete<span class="menu-shortcut">Del</span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="open-selected"><span class="menu-icon"></span>Open file<span class="menu-shortcut">Enter</span></button>
+          <button class="menu-item" data-action="open-selected-folder"><span class="menu-icon"></span>Open folder<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="select-all"><span class="menu-icon"></span>Select all<span class="menu-shortcut">Ctrl+A</span></button>
+        </div>
+      </div>
+
+      <div class="menu" data-menu="view">
+        <button class="menu-title" type="button"><span class="accel">V</span>iew</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" data-action="view-all"><span class="menu-icon"></span>All downloads<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="view-unfinished"><span class="menu-icon"></span>Unfinished<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="view-finished"><span class="menu-icon"></span>Finished<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="view-scheduled"><span class="menu-icon"></span>Scheduled<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="toggle-tree"><span class="menu-icon"></span>Categories panel<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="toggle-graph"><span class="menu-icon"></span>Speed graph<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="refresh"><span class="menu-icon"></span>Refresh<span class="menu-shortcut">F5</span></button>
+        </div>
+      </div>
+
+      <div class="menu" data-menu="options">
+        <button class="menu-title" type="button"><span class="accel">O</span>ptions</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" data-action="options"><span class="menu-icon"></span>Options...<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="show-extension"><span class="menu-icon"></span>Browser extension...<span class="menu-shortcut"></span></button>
+          <div class="menu-separator"></div>
+          <button class="menu-item" data-action="check-updates"><span class="menu-icon"></span>Check for updates...<span class="menu-shortcut"></span></button>
+        </div>
+      </div>
+
+      <div class="menu" data-menu="help">
+        <button class="menu-title" type="button"><span class="accel">H</span>elp</button>
+        <div class="menu-dropdown">
+          <button class="menu-item" data-action="about"><span class="menu-icon"></span>About Syntax Downloader...<span class="menu-shortcut"></span></button>
+          <button class="menu-item" data-action="privacy"><span class="menu-icon"></span>Privacy policy<span class="menu-shortcut"></span></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════════ TOOLBAR ══════════════ -->
+    <div class="toolbar" id="mainToolbar">
+      <button class="tool-btn" id="tbBtnAdd" title="Add URL (Ctrl+N)">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <circle cx="7" cy="7" r="5.5" fill="#e8f1fb" stroke="#2a6fb0" stroke-width="1"/>
+            <path d="M2 7h10M7 1.5c2 2 2 9 0 11M7 1.5c-2 2-2 9 0 11" stroke="#2a6fb0" stroke-width=".8"/>
+            <path d="M12 10v5m-2.5-2.5h5" stroke="#1f8a3b" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="tool-label">Add URL</span>
       </button>
 
-      <nav class="sidebar-nav">
-        <div class="sidebar-section-title">Navigation</div>
-        <button class="sidebar-item active" data-view="all">
-          <span class="sidebar-icon">📥</span>
-          <span class="sidebar-label">All Downloads</span>
-          <span class="sidebar-badge" id="badgeAll">0</span>
-        </button>
-        <button class="sidebar-item" data-view="downloading">
-          <span class="sidebar-icon">⚡</span>
-          <span class="sidebar-label">Downloading</span>
-          <span class="sidebar-badge pulse" id="badgeDownloading">0</span>
-        </button>
-        <button class="sidebar-item" data-view="completed">
-          <span class="sidebar-icon">✅</span>
-          <span class="sidebar-label">Completed</span>
-          <span class="sidebar-badge" id="badgeCompleted">0</span>
-        </button>
-        <button class="sidebar-item" data-view="scheduled">
-          <span class="sidebar-icon">⏰</span>
-          <span class="sidebar-label">Scheduled</span>
-          <span class="sidebar-badge" id="badgeScheduled">0</span>
-        </button>
-
-        <div class="sidebar-section-title">Categories</div>
-        <button class="sidebar-item" data-view="category:Videos">
-          <span class="sidebar-icon">🎬</span>
-          <span class="sidebar-label">Videos</span>
-          <span class="sidebar-badge" id="badgeVideos">0</span>
-        </button>
-        <button class="sidebar-item" data-view="category:Music">
-          <span class="sidebar-icon">🎵</span>
-          <span class="sidebar-label">Music</span>
-          <span class="sidebar-badge" id="badgeMusic">0</span>
-        </button>
-        <button class="sidebar-item" data-view="category:Documents">
-          <span class="sidebar-icon">📄</span>
-          <span class="sidebar-label">Documents</span>
-          <span class="sidebar-badge" id="badgeDocuments">0</span>
-        </button>
-        <button class="sidebar-item" data-view="category:Programs">
-          <span class="sidebar-icon">💾</span>
-          <span class="sidebar-label">Programs</span>
-          <span class="sidebar-badge" id="badgePrograms">0</span>
-        </button>
-        <button class="sidebar-item" data-view="category:Compressed">
-          <span class="sidebar-icon">📦</span>
-          <span class="sidebar-label">Compressed</span>
-          <span class="sidebar-badge" id="badgeCompressed">0</span>
-        </button>
-        <button class="sidebar-item" data-view="category:Images">
-          <span class="sidebar-icon">🖼️</span>
-          <span class="sidebar-label">Images</span>
-          <span class="sidebar-badge" id="badgeImages">0</span>
-        </button>
-        <button class="sidebar-item" data-view="category:Other">
-          <span class="sidebar-icon">📁</span>
-          <span class="sidebar-label">Other</span>
-          <span class="sidebar-badge" id="badgeOther">0</span>
-        </button>
-
-        <div class="sidebar-section-title">Browser</div>
-        <button class="sidebar-item" id="sidebarBtnExtension" style="color: #60a5fa;">
-          <span class="sidebar-icon">🧩</span>
-          <span class="sidebar-label">Download Extension</span>
-        </button>
-      </nav>
-    </aside>
-
-    <!-- Main Content -->
-    <main class="main-content">
-      <!-- Toolbar -->
-      <div class="toolbar">
-        <div class="toolbar-group">
-          <button class="toolbar-btn" id="tbBtnAdd" data-tooltip="Add Download (Ctrl+N)">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-            </svg>
-          </button>
-          <button class="toolbar-btn" id="tbBtnResumeAll" data-tooltip="Resume All">
-            <svg viewBox="0 0 24 24" fill="none">
-              <polygon points="6,4 20,12 6,20" fill="currentColor"/>
-            </svg>
-          </button>
-          <button class="toolbar-btn" id="tbBtnPauseAll" data-tooltip="Pause All">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path d="M6 4h4v16H6zm8 0h4v16h-4z" fill="currentColor"/>
-            </svg>
-          </button>
-          <button class="toolbar-btn" id="tbBtnCancelAll" data-tooltip="Stop All">
-            <svg viewBox="0 0 24 24" fill="none">
-              <rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>
-            </svg>
-          </button>
-          <button class="toolbar-btn" id="tbBtnOpenFolder" data-tooltip="Open Downloads Folder">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" stroke="currentColor" stroke-width="2"/>
-            </svg>
-          </button>
-        </div>
-
-        <div class="toolbar-separator"></div>
-
-        <div class="toolbar-group">
-          <button class="toolbar-btn" id="tbBtnExtension" data-tooltip="Download Extension for Work" style="color: #60a5fa;">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path d="M20.5 11H19V7a2 2 0 00-2-2h-4V3.5a1.5 1.5 0 00-3 0V5H6a2 2 0 00-2 2v4H2.5a1.5 1.5 0 000 3H4v4a2 2 0 002 2h4v1.5a1.5 1.5 0 003 0V20h4a2 2 0 002-2v-4h1.5a1.5 1.5 0 000-3z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
-          <button class="toolbar-btn" id="tbBtnTheme" data-tooltip="Toggle Dark/Light Theme">
-            <svg viewBox="0 0 24 24" fill="none" id="themeIcon">
-              <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            </svg>
-          </button>
-          <button class="toolbar-btn" id="tbBtnSettings" data-tooltip="Settings">
-            <svg viewBox="0 0 24 24" fill="none">
-              <path d="M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z" stroke="currentColor" stroke-width="2"/>
-              <path d="M19.4 15a1.7 1.7 0 00.34 1.88l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.7 1.7 0 00-1.88-.34 1.7 1.7 0 00-1.03 1.56V21a2 2 0 11-4 0v-.09A1.7 1.7 0 008.94 19.4a1.7 1.7 0 00-1.88.34l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.7 1.7 0 004.6 15a1.7 1.7 0 00-1.56-1.03H3a2 2 0 110-4h.09A1.7 1.7 0 004.6 8.94a1.7 1.7 0 00-.34-1.88l-.06-.06a2 2 0 112.83-2.83l.06.06A1.7 1.7 0 008.97 4.6 1.7 1.7 0 0010 3.04V3a2 2 0 114 0v.09a1.7 1.7 0 001.03 1.56 1.7 1.7 0 001.88-.34l.06-.06a2 2 0 112.83 2.83l-.06.06A1.7 1.7 0 0019.4 9c.14.6.66 1.03 1.56 1.03H21a2 2 0 110 4h-.09A1.7 1.7 0 0019.4 15z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </button>
-        </div>
-
-        <!-- Search Bar -->
-        <div class="toolbar-search">
-          <svg class="toolbar-search-icon" viewBox="0 0 24 24" fill="none">
-            <circle cx="11" cy="11" r="8" stroke="currentColor" stroke-width="2"/>
-            <path d="M21 21l-4.35-4.35" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <button class="tool-btn" id="tbBtnStartQueue" title="Start queue">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <rect x="1" y="2" width="14" height="12" rx="1" fill="#eaf6ea" stroke="#2f7d32" stroke-width="1"/>
+            <path d="M6 5l5 3-5 3V5z" fill="#2f9e44"/>
           </svg>
-          <input type="text" class="toolbar-search-input" id="searchInput" placeholder="Search downloads...">
-        </div>
-      </div>
+        </span>
+        <span class="tool-label">Start Queue</span>
+      </button>
 
-      <!-- View Header -->
-      <div class="view-header">
-        <h2 class="view-title" id="viewTitle">All Downloads</h2>
-        <div class="view-sort">
-          <button class="sort-btn active" data-sort="dateAdded">Date</button>
-          <button class="sort-btn" data-sort="filename">Name</button>
-          <button class="sort-btn" data-sort="totalSize">Size</button>
-          <button class="sort-btn" data-sort="progress">Progress</button>
-        </div>
-      </div>
-
-      <!-- Download List -->
-      <div class="download-list" id="downloadList">
-        <div class="download-list-empty" id="downloadEmptyState">
-          <svg viewBox="0 0 24 24" fill="none">
-            <path d="M12 3v12m0 0l-4-4m4 4l4-4M5 19h14" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <button class="tool-btn" id="tbBtnStopQueue" title="Stop queue">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <rect x="1" y="2" width="14" height="12" rx="1" fill="#fbeaea" stroke="#a33" stroke-width="1"/>
+            <rect x="5" y="5" width="6" height="6" fill="#c0392b"/>
           </svg>
-          <p>No downloads here.<br>Click "+" or paste a URL to begin accelerating!</p>
-        </div>
-      </div>
-    </main>
+        </span>
+        <span class="tool-label">Stop Queue</span>
+      </button>
 
-    <!-- Floating Action Button -->
-    <button class="fab" id="fabAdd" title="Add Download (Ctrl+N)">
-      <svg viewBox="0 0 24 24" fill="none">
-        <path d="M12 5v14m-7-7h14" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-      </svg>
-    </button>
+      <button class="tool-btn" id="tbBtnSchedule" title="Schedule download">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <circle cx="8" cy="8" r="6" fill="#fff8e6" stroke="#8a6d3b" stroke-width="1"/>
+            <path d="M8 4.5V8l2.5 1.5" stroke="#8a6d3b" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="tool-label">Schedule</span>
+      </button>
 
-    <!-- Status Bar -->
-    <footer class="statusbar" id="statusbar">
-      <div class="status-item">
-        <span class="status-dot" id="statusDotIndicator"></span>
-        <span id="statusConnectionText">Ready</span>
-      </div>
-      <div class="status-item">
-        <svg class="status-speed-icon" width="14" height="14" viewBox="0 0 24 24" fill="none">
-          <path d="M12 19V5m0 0l-5 5m5-5l5 5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <div class="toolbar-separator"></div>
+
+      <button class="tool-btn" id="tbBtnOpenFolder" title="Open download folder">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <path d="M1.5 4.5h5l1.3 1.5h6.7v7.5h-13z" fill="#f6d97a" stroke="#9a7a1e" stroke-width="1"/>
+            <path d="M1.5 4.5V3h4.2l1.3 1.5" fill="#ffe9a8" stroke="#9a7a1e" stroke-width="1"/>
+          </svg>
+        </span>
+        <span class="tool-label">Open Folder</span>
+      </button>
+
+      <button class="tool-btn" id="tbBtnExtension" title="Browser extension">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <path d="M6 2.5a1.5 1.5 0 013 0V4h2.5a1 1 0 011 1v2.5H14a1.5 1.5 0 010 3h-1.5V13a1 1 0 01-1 1H9v-1.5a1.5 1.5 0 00-3 0V14H3.5a1 1 0 01-1-1V10H4a1.5 1.5 0 000-3H2.5V5a1 1 0 011-1H6V2.5z" fill="#e8f1fb" stroke="#2a6fb0" stroke-width="1"/>
+          </svg>
+        </span>
+        <span class="tool-label">Extension</span>
+      </button>
+
+      <button class="tool-btn" id="tbBtnOptions" title="Options">
+        <span class="tool-icon">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none">
+            <circle cx="8" cy="8" r="2.4" fill="#e8f1fb" stroke="#2a6fb0" stroke-width="1"/>
+            <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4" stroke="#2a6fb0" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="tool-label">Options</span>
+      </button>
+
+      <div class="toolbar-spacer"></div>
+
+      <div class="toolbar-search">
+        <svg class="toolbar-search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none">
+          <circle cx="7" cy="7" r="4.5" stroke="#666" stroke-width="1.4"/>
+          <path d="M10.5 10.5L14 14" stroke="#666" stroke-width="1.4" stroke-linecap="round"/>
         </svg>
-        <span>Speed: <strong class="status-speed-value" id="statusCurrentSpeed">0 KB/s</strong></span>
+        <input type="text" class="toolbar-search-input" id="searchInput" placeholder="Search downloads">
       </div>
-      <div class="status-item">
-        <span>Active: <strong id="statusActiveCount">0</strong></span>
+    </div>
+
+    <!-- ══════════════ WORKSPACE ══════════════ -->
+    <div class="workspace">
+      <aside class="tree-panel" id="treePanel">
+        <div class="tree-view" id="treeView">
+          <div class="tree-node selected" data-view="all">
+            <span class="tree-twisty"></span>
+            <span class="tree-icon">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M1.5 4.5h5l1.3 1.5h6.7v7.5h-13z" fill="#f6d97a" stroke="#9a7a1e" stroke-width="1"/><path d="M1.5 4.5V3h4.2l1.3 1.5" fill="#ffe9a8" stroke="#9a7a1e" stroke-width="1"/></svg>
+            </span>
+            <span class="tree-label">All Downloads</span>
+            <span class="tree-count" id="badgeAll">0</span>
+          </div>
+
+          <div class="tree-node" data-view="downloading">
+            <span class="tree-twisty"></span>
+            <span class="tree-icon">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3 2.5h10v11H3z" fill="#e8f1fb" stroke="#2a6fb0" stroke-width="1"/><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke="#2a6fb0" stroke-width="1"/></svg>
+            </span>
+            <span class="tree-label">Unfinished</span>
+            <span class="tree-count" id="badgeDownloading">0</span>
+          </div>
+
+          <div class="tree-node" data-view="completed">
+            <span class="tree-twisty"></span>
+            <span class="tree-icon">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3 2.5h10v11H3z" fill="#eaf6ea" stroke="#2f7d32" stroke-width="1"/><path d="M5 8l2 2 4-4" stroke="#2f9e44" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="tree-label">Finished</span>
+            <span class="tree-count" id="badgeCompleted">0</span>
+          </div>
+
+          <div class="tree-node" data-view="scheduled">
+            <span class="tree-twisty"></span>
+            <span class="tree-icon">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><circle cx="8" cy="8" r="6" fill="#fff8e6" stroke="#8a6d3b" stroke-width="1"/><path d="M8 4.5V8l2.5 1.5" stroke="#8a6d3b" stroke-width="1.4" stroke-linecap="round"/></svg>
+            </span>
+            <span class="tree-label">Scheduled</span>
+            <span class="tree-count" id="badgeScheduled">0</span>
+          </div>
+
+          <div class="tree-node tree-parent" data-toggle="queues">
+            <span class="tree-twisty">&#9660;</span>
+            <span class="tree-icon">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="2" y="3" width="12" height="3" fill="#d9e6f5" stroke="#2a6fb0" stroke-width="1"/><rect x="2" y="7" width="12" height="3" fill="#d9e6f5" stroke="#2a6fb0" stroke-width="1"/><rect x="2" y="11" width="12" height="2" fill="#d9e6f5" stroke="#2a6fb0" stroke-width="1"/></svg>
+            </span>
+            <span class="tree-label">Queues</span>
+            <span class="tree-count" id="badgeQueues"></span>
+          </div>
+          <div class="tree-children" data-group="queues">
+            <div class="tree-node tree-child" data-view="queue:main">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M4 2.5h8v11H4z" fill="#fff" stroke="#666" stroke-width="1"/><path d="M6 5h4M6 7h4M6 9h4M6 11h2" stroke="#666" stroke-width="1"/></svg>
+              </span>
+              <span class="tree-label">Main Queue</span>
+              <span class="tree-count" id="badgeMainQueue">0</span>
+            </div>
+          </div>
+
+          <div class="tree-node tree-parent" data-toggle="categories">
+            <span class="tree-twisty">&#9660;</span>
+            <span class="tree-icon">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M2 3.5h5l1 1.5h6v8H2z" fill="#f6d97a" stroke="#9a7a1e" stroke-width="1"/></svg>
+            </span>
+            <span class="tree-label">Categories</span>
+            <span class="tree-count" id="badgeCategories"></span>
+          </div>
+          <div class="tree-children" data-group="categories">
+            <div class="tree-node tree-child" data-view="category:Videos">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="1.5" y="4" width="13" height="8" rx="1" fill="#e8e2f7" stroke="#6a4ca0" stroke-width="1"/><path d="M6 6l3.5 2L6 10V6z" fill="#6a4ca0"/></svg>
+              </span>
+              <span class="tree-label">Video</span>
+              <span class="tree-count" id="badgeVideos">0</span>
+            </div>
+            <div class="tree-node tree-child" data-view="category:Music">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M6 12V4l6-1.5V10" stroke="#b5651d" stroke-width="1.4"/><circle cx="4.5" cy="12" r="1.8" fill="#d98b3a"/><circle cx="10.5" cy="10" r="1.8" fill="#d98b3a"/></svg>
+              </span>
+              <span class="tree-label">Music</span>
+              <span class="tree-count" id="badgeMusic">0</span>
+            </div>
+            <div class="tree-node tree-child" data-view="category:Documents">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#2a6fb0" stroke-width="1"/><path d="M9.5 1.5v3h3" fill="#d9e6f5" stroke="#2a6fb0" stroke-width="1"/><path d="M5.5 7h5M5.5 9h5M5.5 11h3" stroke="#2a6fb0" stroke-width=".9"/></svg>
+              </span>
+              <span class="tree-label">Documents</span>
+              <span class="tree-count" id="badgeDocuments">0</span>
+            </div>
+            <div class="tree-node tree-child" data-view="category:Programs">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="2" y="3" width="12" height="10" rx="1" fill="#eaf6ea" stroke="#2f7d32" stroke-width="1"/><path d="M2 6h12" stroke="#2f7d32" stroke-width="1"/><circle cx="4" cy="4.5" r=".7" fill="#2f7d32"/><circle cx="6" cy="4.5" r=".7" fill="#2f7d32"/></svg>
+              </span>
+              <span class="tree-label">Programs</span>
+              <span class="tree-count" id="badgePrograms">0</span>
+            </div>
+            <div class="tree-node tree-child" data-view="category:Compressed">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="3" y="2" width="10" height="12" fill="#f3e2c7" stroke="#8a6d3b" stroke-width="1"/><path d="M7 2v2h2V2M7 5h2v2H7zM7 8h2v2H7zM7 11h2v2H7z" fill="#8a6d3b"/></svg>
+              </span>
+              <span class="tree-label">Compressed</span>
+              <span class="tree-count" id="badgeCompressed">0</span>
+            </div>
+            <div class="tree-node tree-child" data-view="category:Images">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><rect x="1.5" y="2.5" width="13" height="11" fill="#eef7ea" stroke="#2f7d32" stroke-width="1"/><circle cx="5" cy="6" r="1.4" fill="#f2c94c"/><path d="M2 12l4-4 2.5 2.5L11 7l3 5" fill="#7fbf6a"/></svg>
+              </span>
+              <span class="tree-label">Images</span>
+              <span class="tree-count" id="badgeImages">0</span>
+            </div>
+            <div class="tree-node tree-child" data-view="category:Other">
+              <span class="tree-twisty"></span>
+              <span class="tree-icon">
+                <svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="M3.5 1.5h6l3 3v10h-9z" fill="#fff" stroke="#777" stroke-width="1"/><path d="M9.5 1.5v3h3" fill="#e8e8e8" stroke="#777" stroke-width="1"/></svg>
+              </span>
+              <span class="tree-label">Other</span>
+              <span class="tree-count" id="badgeOther">0</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <section class="list-panel">
+        <div class="list-header" id="listHeader">
+          <div class="col col-name" data-sort="filename">File Name</div>
+          <div class="col col-status" data-sort="status">Status</div>
+          <div class="col col-size" data-sort="totalSize">Size</div>
+          <div class="col col-speed" data-sort="speed">Speed</div>
+          <div class="col col-time" data-sort="progress">Time left</div>
+          <div class="col col-desc" data-sort="url">Description</div>
+          <div class="col col-date" data-sort="dateAdded">Date added</div>
+        </div>
+        <div class="list-body" id="downloadList">
+          <div class="empty-state" id="downloadEmptyState">
+            <svg viewBox="0 0 48 48" width="48" height="48" fill="none">
+              <path d="M8 6h20l12 12v24H8z" fill="#fff" stroke="#808080" stroke-width="1.5"/>
+              <path d="M28 6v12h12" fill="#e8e8e8" stroke="#808080" stroke-width="1.5"/>
+              <path d="M24 22v12m0 0l-5-5m5 5l5-5" stroke="#2a6fb0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <p>No downloads in this category.</p>
+            <p class="empty-hint">Click <strong>Add URL</strong> to start a new download.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ══════════════ SPEED GRAPH ══════════════ -->
+    <div class="bottom-panel" id="bottomPanel">
+      <div class="speed-graph-wrap">
+        <div class="speed-graph-label">
+          <span class="speed-graph-title">Download speed</span>
+          <strong id="statusCurrentSpeed">0 KB/s</strong>
+          <span class="speed-graph-sub" id="speedGraphSub">Last 60 seconds</span>
+        </div>
+        <canvas id="speedGraph"></canvas>
       </div>
-      <div class="status-item">
-        <span>Downloaded Today: <strong id="statusTodayDownloaded">0 B</strong></span>
+      <div class="queue-stats">
+        <div class="stat-line"><span>Active downloads:</span><strong id="statusActiveCount">0</strong></div>
+        <div class="stat-line"><span>Waiting:</span><strong id="statusQueuedCount">0</strong></div>
+        <div class="stat-line"><span>Completed:</span><strong id="statusCompletedCount">0</strong></div>
+        <div class="stat-line"><span>Total:</span><strong id="statusTotalCount">0</strong></div>
       </div>
-      <div class="status-item" style="margin-left: auto;">
-        <span style="opacity: 0.8; font-size: 11px; font-weight: 500;">v1.0.0</span>
-      </div>
+    </div>
+
+    <!-- ══════════════ STATUS BAR ══════════════ -->
+    <footer class="statusbar" id="statusbar">
+      <div class="status-cell status-ready" id="statusConnectionText">Ready</div>
+      <div class="status-cell">Downloaded today: <strong id="statusTodayDownloaded">0 B</strong></div>
+      <div class="status-cell status-right" id="statusVersion" title="Click to check for updates">Syntax Downloader v1.0.0</div>
     </footer>
   </div>
 
-  <!-- ══════════════ MODALS ══════════════ -->
-
-  <!-- Add Download Modal -->
+  <!-- ══════════════ ADD DOWNLOAD DIALOG ══════════════ -->
   <div class="modal-overlay" id="modalAdd">
-    <div class="modal modal-md">
-      <div class="modal-header">
-        <h3 class="modal-title">Add Download</h3>
-        <button class="modal-close" data-close-modal="modalAdd">&times;</button>
+    <div class="modal idm-dialog dialog-add">
+      <div class="dialog-titlebar">
+        <span>Add new download</span>
+        <button class="dialog-close" data-close-modal="modalAdd" title="Close">&times;</button>
       </div>
-      <div class="modal-body">
-        <div class="form-group">
-          <label class="form-label">Download URL</label>
-          <div style="display: flex; gap: 8px; position: relative;">
-            <input type="text" class="input" id="inputUrl" placeholder="https://example.com/file.zip" style="flex:1;">
-            <button class="paste-btn" id="btnPasteUrl" title="Paste URL">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                <path d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h12a2 2 0 002-2V7a2 2 0 00-2-2h-2M8 5a2 2 0 012-2h4a2 2 0 012 2M8 5a2 2 0 002 2h4a2 2 0 002-2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-            </button>
+      <div class="dialog-body">
+        <div class="field-row">
+          <label class="field-label" for="inputUrl">URL:</label>
+          <div class="field-control with-button">
+            <input type="text" class="input" id="inputUrl" placeholder="https://example.com/file.zip" spellcheck="false">
+            <button class="btn btn-small" id="btnPasteUrl" title="Paste from clipboard">Paste</button>
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">Save Filename</label>
-          <input type="text" class="input" id="inputFilename" placeholder="auto-detected from URL">
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Save Directory</label>
-          <div style="display: flex; gap: 8px;">
-            <input type="text" class="input" id="inputSaveDir" readonly style="flex: 1;">
-            <button class="btn btn-secondary" id="btnBrowseDir">Browse...</button>
+        <div class="field-row">
+          <label class="field-label" for="inputSavePath">Save As:</label>
+          <div class="field-control with-button">
+            <input type="text" class="input" id="inputSavePath" spellcheck="false">
+            <button class="btn btn-small" id="btnBrowseSaveAs">Browse...</button>
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">Parallel Segments (Connections)</label>
-          <div class="segments-slider-wrap">
-            <input type="range" class="input" id="inputSegments" min="1" max="32" value="8" style="flex: 1;">
-            <span class="segments-value" id="valSegments">8</span>
+        <div class="field-row">
+          <label class="field-label" for="inputFilename">File name:</label>
+          <input type="text" class="input" id="inputFilename" placeholder="Detected from URL" spellcheck="false">
+        </div>
+
+        <div class="field-row">
+          <label class="field-label" for="inputDescription">Description:</label>
+          <input type="text" class="input" id="inputDescription" placeholder="Optional note" spellcheck="false">
+        </div>
+
+        <div class="field-row">
+          <label class="field-label" for="inputSegments">Connections:</label>
+          <div class="field-control inline-control">
+            <input type="range" class="range-input" id="inputSegments" min="1" max="32" value="8">
+            <span class="range-value" id="valSegments">8</span>
           </div>
         </div>
 
-        <div class="form-group">
-          <label class="form-label">Expected SHA-256 (optional)</label>
-          <input type="text" class="input" id="inputSha256" placeholder="64 hexadecimal characters" maxlength="64" spellcheck="false">
-          <div class="form-hint">The download is marked as failed if the finished file does not match.</div>
+        <div class="field-row">
+          <label class="field-label" for="inputSha256">SHA-256:</label>
+          <input type="text" class="input" id="inputSha256" placeholder="Optional checksum (64 hex characters)" maxlength="64" spellcheck="false">
         </div>
 
-        <div class="form-group">
-          <label class="checkbox">
-            <input type="checkbox" id="chkStartImmediate" checked>
-            <span>Start download immediately</span>
-          </label>
-        </div>
-
-        <div class="form-group">
-          <label class="checkbox">
+        <div class="check-row">
+          <label class="check-label">
             <input type="checkbox" id="chkSchedule">
-            <span>Schedule download for later</span>
+            <span>Start download later</span>
           </label>
-          <div id="scheduleTimeWrap" style="margin-top: 8px; display: none;">
-            <input type="datetime-local" class="datetime-input" id="inputScheduleTime">
-          </div>
+        </div>
+        <div class="field-row schedule-row" id="scheduleTimeWrap">
+          <label class="field-label" for="inputScheduleTime">Start at:</label>
+          <input type="datetime-local" class="input datetime-input" id="inputScheduleTime">
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" data-close-modal="modalAdd">Cancel</button>
+      <div class="dialog-footer">
         <button class="btn btn-primary" id="btnConfirmAdd">Start Download</button>
+        <button class="btn" data-close-modal="modalAdd">Cancel</button>
       </div>
     </div>
   </div>
 
-  <!-- Download Extension Modal -->
-  <div class="modal-overlay" id="modalExtension">
-    <div class="modal modal-md">
-      <div class="modal-header">
-        <h3 class="modal-title" style="display: flex; align-items: center; gap: 8px;">
-          <span>🧩</span> Download Extension for Work
-        </h3>
-        <button class="modal-close" data-close-modal="modalExtension">&times;</button>
+  <!-- ══════════════ OPTIONS DIALOG ══════════════ -->
+  <div class="modal-overlay" id="modalOptions">
+    <div class="modal idm-dialog dialog-options">
+      <div class="dialog-titlebar">
+        <span>Options</span>
+        <button class="dialog-close" data-close-modal="modalOptions" title="Close">&times;</button>
       </div>
-      <div class="modal-body" style="padding: 20px;">
-        <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 16px; line-height: 1.5;">
-          Install the <strong>Syntax Downloader Browser Extension</strong> to automatically catch file downloads, accelerate download speeds up to 32x, and capture streaming videos from Chrome, Edge, and Brave.
-        </p>
-
-        <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-          <button class="btn btn-primary" id="btnDownloadExtZip" style="flex: 1; padding: 10px 14px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="M12 4v12m0 0l-4-4m4 4l4-4M4 18h16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Download Extension (.ZIP)
-          </button>
-          <button class="btn btn-secondary" id="btnOpenExtFolder" style="padding: 10px 14px; display: flex; align-items: center; gap: 6px;">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" stroke="currentColor" stroke-width="2"/></svg>
-            Open Folder
-          </button>
+      <div class="options-body">
+        <div class="options-tabs">
+          <button class="options-tab active" data-tab="general" type="button">General</button>
+          <button class="options-tab" data-tab="downloads" type="button">Downloads</button>
+          <button class="options-tab" data-tab="connection" type="button">Connection</button>
+          <button class="options-tab" data-tab="filetypes" type="button">File Types</button>
+          <button class="options-tab" data-tab="updates" type="button">Updates</button>
         </div>
+        <div class="options-panels">
+          <div class="options-panel active" data-panel="general">
+            <div class="section-title">Download folder</div>
+            <div class="field-row">
+              <label class="field-label" for="setDownloadDir">Default folder:</label>
+              <div class="field-control with-button">
+                <input type="text" class="input" id="setDownloadDir" readonly>
+                <button class="btn btn-small" id="btnBrowseSettingsDir">Browse...</button>
+              </div>
+            </div>
+            <div class="form-hint" id="lblDefaultDir">New downloads are saved here unless you choose another folder.</div>
 
-        <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px;">
-          <div style="font-size: 12px; font-weight: 600; color: var(--text-primary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px;">
-            Quick 30-Second Setup Guide:
+            <div class="section-title">Startup and tray</div>
+            <label class="check-label block-check"><input type="checkbox" id="setStartWithWindows"><span>Launch Syntax Downloader when Windows starts</span></label>
+            <label class="check-label block-check"><input type="checkbox" id="setMinToTray"><span>Start minimized to the system tray</span></label>
+            <label class="check-label block-check"><input type="checkbox" id="setCloseToTray"><span>Minimize to tray when the window is closed</span></label>
+            <label class="check-label block-check"><input type="checkbox" id="setNotifications"><span>Show download notifications</span></label>
+            <label class="check-label block-check"><input type="checkbox" id="setClipboardMonitor"><span>Monitor the clipboard for download links</span></label>
+            <label class="check-label block-check"><input type="checkbox" id="setOrganizeByCategory"><span>Save files into category subfolders (Compressed, Videos, Music, ...)</span></label>
           </div>
-          <ol style="margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-secondary); line-height: 1.8;">
-            <li>Click <strong>Download Extension (.ZIP)</strong> above and extract the folder.</li>
-            <li>In Chrome or Edge, open <code style="background: rgba(255,255,255,0.08); padding: 2px 5px; border-radius: 4px; color: #60a5fa;">chrome://extensions</code> and enable <strong>Developer mode</strong> (top-right).</li>
-            <li>Click <strong>Load unpacked</strong> and select the extracted extension folder.</li>
+
+          <div class="options-panel" data-panel="downloads">
+            <div class="section-title">Queue</div>
+            <div class="field-row">
+              <label class="field-label" for="setMaxConcurrent">Concurrent downloads:</label>
+              <input type="number" class="input input-short" id="setMaxConcurrent" min="1" max="10" step="1" value="3">
+            </div>
+            <div class="form-hint">Additional downloads wait in the main queue.</div>
+
+            <div class="section-title">Connections</div>
+            <div class="field-row">
+              <label class="field-label" for="setDefaultSegments">Default segments:</label>
+              <div class="field-control inline-control">
+                <input type="range" class="range-input" id="setDefaultSegments" min="1" max="32" value="8">
+                <span class="range-value" id="valDefaultSegments">8</span>
+              </div>
+            </div>
+            <div class="form-hint">Servers that support byte ranges use this many parallel connections.</div>
+
+            <div class="section-title">After the queue finishes</div>
+            <label class="check-label block-check"><input type="checkbox" id="setShutdown"><span>Shut down Windows when all downloads finish</span></label>
+            <div class="form-hint">A 60-second shutdown timer starts only when every download is complete or cancelled.</div>
+          </div>
+
+          <div class="options-panel" data-panel="connection">
+            <div class="section-title">Speed limit</div>
+            <div class="field-row">
+              <label class="field-label" for="setSpeedLimit">Limit (KB/s):</label>
+              <input type="number" class="input input-short" id="setSpeedLimit" min="0" max="1048576" step="1" value="0">
+            </div>
+            <div class="form-hint">0 means unlimited. The limit is shared across every connection.</div>
+
+            <div class="section-title">Connection behavior</div>
+            <div class="info-grid">
+              <span>Connect timeout</span><strong>8 seconds</strong>
+              <span>Read timeout</span><strong>20 seconds</strong>
+              <span>Segment retries</span><strong>5 attempts</strong>
+              <span>Retry delay</span><strong>Exponential, up to 30 s</strong>
+            </div>
+            <div class="form-hint">These values are applied by the download engine automatically.</div>
+          </div>
+
+          <div class="options-panel" data-panel="filetypes">
+            <div class="section-title">Automatic categories</div>
+            <div class="form-hint" style="margin-bottom: 8px;">Files are sorted into these categories by extension.</div>
+            <div class="filetypes-list" id="fileTypesList"></div>
+          </div>
+
+          <div class="options-panel" data-panel="updates">
+            <div class="section-title">Update checks</div>
+            <label class="check-label block-check"><input type="checkbox" id="setAutoCheckUpdates"><span>Check for updates automatically</span></label>
+            <div class="field-row" style="margin-top: 8px;">
+              <label class="field-label" for="setUpdateFeedUrl">Update feed:</label>
+              <input type="text" class="input" id="setUpdateFeedUrl" spellcheck="false">
+            </div>
+            <div class="field-row">
+              <label class="field-label"></label>
+              <div class="field-control with-button">
+                <span class="form-hint" id="updateStatusText" style="flex:1;">Not checked yet.</span>
+                <button class="btn btn-small" id="btnCheckUpdates">Check Now</button>
+              </div>
+            </div>
+
+            <div class="section-title">Download history</div>
+            <div class="field-row">
+              <label class="field-label"></label>
+              <div class="field-control with-button">
+                <button class="btn btn-small" id="btnExportHistory">Export...</button>
+                <button class="btn btn-small" id="btnImportHistory">Import...</button>
+              </div>
+            </div>
+            <div class="form-hint">Imported entries are added paused so you can resume them when ready.</div>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button class="btn btn-primary" id="btnSaveSettings">OK</button>
+        <button class="btn" data-close-modal="modalOptions">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════ EXTENSION DIALOG ══════════════ -->
+  <div class="modal-overlay" id="modalExtension">
+    <div class="modal idm-dialog dialog-extension">
+      <div class="dialog-titlebar">
+        <span>Browser extension</span>
+        <button class="dialog-close" data-close-modal="modalExtension" title="Close">&times;</button>
+      </div>
+      <div class="dialog-body">
+        <p class="dialog-text">
+          Install the <strong>Syntax Downloader Browser Extension</strong> to catch downloads from Chrome, Edge, and Brave, accelerate file transfers, and capture streaming media.
+        </p>
+        <div class="dialog-button-row">
+          <button class="btn btn-primary" id="btnDownloadExtZip">Download Extension (.ZIP)</button>
+          <button class="btn" id="btnOpenExtFolder">Open Folder</button>
+        </div>
+        <div class="info-box">
+          <div class="info-box-title">Quick setup</div>
+          <ol>
+            <li>Download and extract the extension package.</li>
+            <li>Open <code>chrome://extensions</code> or <code>edge://extensions</code> and enable <strong>Developer mode</strong>.</li>
+            <li>Click <strong>Load unpacked</strong> and select the extracted folder.</li>
           </ol>
         </div>
-
-        <div style="margin-top: 14px; font-size: 11px; color: var(--text-muted); text-align: center;">
-          ⚡ Official Chrome Web Store & Edge Add-ons 1-click links will be integrated here once store review is complete.
-        </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" data-close-modal="modalExtension">Close</button>
+      <div class="dialog-footer">
+        <button class="btn" data-close-modal="modalExtension">Close</button>
       </div>
     </div>
   </div>
 
-  <!-- Settings Modal -->
-  <div class="modal-overlay" id="modalSettings">
-    <div class="modal modal-lg">
-      <div class="modal-header">
-        <h3 class="modal-title">Settings</h3>
-        <button class="modal-close" data-close-modal="modalSettings">&times;</button>
-      </div>
-      <div class="modal-body" style="max-height: 65vh; overflow-y: auto;">
-        <div class="form-group">
-          <label class="form-label">Default Download Folder</label>
-          <div style="display: flex; gap: 8px;">
-            <input type="text" class="input" id="setDownloadDir" readonly style="flex: 1;">
-            <button class="btn btn-secondary" id="btnBrowseSettingsDir">Browse...</button>
-          </div>
-          <div class="form-hint" id="lblDefaultDir">New downloads are saved here unless you choose another folder.</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Maximum Concurrent Downloads</label>
-          <input type="number" class="input" id="setMaxConcurrent" min="1" max="10" step="1" value="3">
-          <div class="form-hint">Additional downloads wait in the queue.</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Default Parallel Segments</label>
-          <div class="segments-slider-wrap">
-            <input type="range" class="input" id="setDefaultSegments" min="1" max="32" value="8" style="flex: 1;">
-            <span class="segments-value" id="valDefaultSegments">8</span>
-          </div>
-          <div class="form-hint">Servers that support byte ranges use this many connections.</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Global Speed Limit (KB/s)</label>
-          <input type="number" class="input" id="setSpeedLimit" min="0" max="1048576" step="1" value="0">
-          <div class="form-hint">0 means unlimited. The limit is shared across all connections.</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Download History</label>
-          <div style="display: flex; gap: 8px;">
-            <button class="btn btn-secondary" id="btnExportHistory">Export...</button>
-            <button class="btn btn-secondary" id="btnImportHistory">Import...</button>
-          </div>
-          <div class="form-hint">Imported entries are added in a paused state so you can resume them when ready.</div>
-        </div>
-
-        <div class="form-group">
-          <label class="checkbox">
-            <input type="checkbox" id="setNotifications">
-            <span>Show in-app notifications</span>
-          </label>
-        </div>
-        <div class="form-group">
-          <label class="checkbox">
-            <input type="checkbox" id="setMinToTray">
-            <span>Start minimized to tray</span>
-          </label>
-        </div>
-        <div class="form-group">
-          <label class="checkbox">
-            <input type="checkbox" id="setCloseToTray">
-            <span>Minimize to tray when window is closed</span>
-          </label>
-          <div class="form-hint">The app keeps running in the system tray. Click the tray icon to restore.</div>
-        </div>
-        <div class="form-group">
-          <label class="checkbox">
-            <input type="checkbox" id="setStartWithWindows">
-            <span>Launch Syntax Downloader when Windows starts</span>
-          </label>
-        </div>
-        <div class="form-group">
-          <label class="checkbox">
-            <input type="checkbox" id="setShutdown">
-            <span>Shut down Windows when the download queue finishes</span>
-          </label>
-          <div class="form-hint">A 60-second shutdown timer starts only when every download is complete or cancelled.</div>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" data-close-modal="modalSettings">Cancel</button>
-        <button class="btn btn-primary" id="btnSaveSettings">Save Settings</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Update Available Modal -->
+  <!-- ══════════════ UPDATE DIALOG ══════════════ -->
   <div class="modal-overlay" id="modalUpdateAvailable">
-    <div class="modal">
-      <div class="modal-header">
-        <h3 class="modal-title" id="updateModalTitle">Update Available</h3>
-        <button class="modal-close" data-close-modal="modalUpdateAvailable">&times;</button>
+    <div class="modal idm-dialog dialog-update">
+      <div class="dialog-titlebar">
+        <span id="updateModalTitle">Update Available</span>
+        <button class="dialog-close" data-close-modal="modalUpdateAvailable" title="Close">&times;</button>
       </div>
-      <div class="modal-body">
-        <div style="font-size: 15px; font-weight: 600; margin-bottom: 6px;" id="updateModalHeading">A new version of Syntax Downloader is available!</div>
-        <div style="color: var(--text-muted); font-size: 13px; margin-bottom: 12px;" id="updateModalVersions">Current: v1.2.5 &rarr; Latest: v1.2.6</div>
-        <div style="font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;">What's New:</div>
-        <div id="updateModalChangelog" style="background: var(--bg-secondary); border-radius: 6px; padding: 12px; max-height: 150px; overflow-y: auto; font-size: 13px; line-height: 1.5; margin-bottom: 12px;"></div>
+      <div class="dialog-body">
+        <div class="update-heading" id="updateModalHeading">A new version of Syntax Downloader is available.</div>
+        <div class="update-versions" id="updateModalVersions"></div>
+        <div class="section-title">What's new</div>
+        <div class="update-changelog" id="updateModalChangelog"></div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" data-close-modal="modalUpdateAvailable">Later</button>
-        <button class="btn btn-primary" id="btnDownloadUpdate">Download & Install</button>
+      <div class="dialog-footer">
+        <button class="btn btn-primary" id="btnDownloadUpdate">Download Update</button>
+        <button class="btn" data-close-modal="modalUpdateAvailable">Later</button>
       </div>
     </div>
   </div>
 
-  <!-- Main JavaScript as ES Module -->
+  <!-- ══════════════ ABOUT DIALOG ══════════════ -->
+  <div class="modal-overlay" id="modalAbout">
+    <div class="modal idm-dialog dialog-about">
+      <div class="dialog-titlebar">
+        <span>About Syntax Downloader</span>
+        <button class="dialog-close" data-close-modal="modalAbout" title="Close">&times;</button>
+      </div>
+      <div class="dialog-body about-body">
+        <div class="about-app-name">Syntax Downloader</div>
+        <div class="about-app-version" id="aboutVersion">Version 1.0.0</div>
+        <p class="dialog-text">
+          A Windows download manager with parallel segmented transfers, a global speed limiter, scheduled downloads, checksum verification, and a browser extension bridge.
+        </p>
+        <div class="about-meta">
+          <div><span>Engine:</span> Tauri 2 + Rust</div>
+          <div><span>Interface:</span> Classic download-manager layout</div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button class="btn btn-primary" data-close-modal="modalAbout">OK</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

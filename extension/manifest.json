@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Syntax Downloader",
-  "version": "1.2.5",
-  "description": "Syntax Downloader Browser Extension - Catch and accelerate your downloads with multi-connection streaming",
+  "version": "2.1.0",
+  "description": "Syntax Downloader Browser Extension - Catch, sniff HLS/DASH streams, and accelerate downloads via native C++ engine",
   "permissions": [
     "downloads",
     "contextMenus",
@@ -12,7 +12,8 @@
     "tabs",
     "cookies",
     "nativeMessaging",
-    "alarms"
+    "alarms",
+    "webRequest"
   ],
   "host_permissions": [
     "http://127.0.0.1:36855/*",
@@ -27,6 +28,14 @@
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
       "128": "icons/icon128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Open Syntax Downloader popup"
     }
   },
   "content_scripts": [
