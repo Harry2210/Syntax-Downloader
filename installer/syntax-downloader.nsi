@@ -75,23 +75,21 @@ Section "${APP_NAME} (Required)" SecCore
     Pop $0
     Pop $1
 
+    ; Remove any legacy extra files from older installs
+    Delete "$INSTDIR\README.md"
+    Delete "$INSTDIR\PRIVACY.md"
+    RMDir /r "$INSTDIR\assets"
+    RMDir /r "$INSTDIR\extension"
+    Delete "$SMPROGRAMS\${APP_NAME}\Browser Extension Folder.lnk"
+
     SetOutPath "$INSTDIR"
     File "..\build\${APP_EXE}"
-    File "..\README.md"
-    File "..\PRIVACY.md"
 
     SetOutPath "$INSTDIR\bin"
     File "..\bin\yt-dlp.exe"
     File "..\bin\deno.exe"
     File "..\bin\ffmpeg.exe"
     File "..\bin\ffprobe.exe"
-
-    SetOutPath "$INSTDIR\assets"
-    File "..\assets\syntax-downloader-extension.zip"
-    File "..\assets\icon.ico"
-
-    SetOutPath "$INSTDIR\extension"
-    File /r "..\extension\*.*"
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -132,25 +130,24 @@ Section "${APP_NAME} (Required)" SecCore
 
     ; Start Menu shortcuts
     CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-    CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\assets\icon.ico" 0
-    CreateShortcut "$SMPROGRAMS\${APP_NAME}\Browser Extension Folder.lnk" "$INSTDIR\extension"
-    CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\assets\icon.ico" 0
+    CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+    CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\${APP_EXE}" 0
 
     ; Install metadata & Add/Remove Programs entry
     WriteRegStr HKCU "Software\Syntax Downloader" "InstallDir" "$INSTDIR"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "${APP_PUBLISHER}"
-    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\assets\icon.ico"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE},0"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
-    WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" 475000
+    WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" 472000
 SectionEnd
 
 Section "Desktop Shortcut" SecDesktop
-    CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\assets\icon.ico" 0
+    CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
 SectionEnd
 
 Section /o "Start Automatically with Windows" SecAutostart
@@ -158,7 +155,7 @@ Section /o "Start Automatically with Windows" SecAutostart
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Installs Syntax Downloader, bundled media engines (yt-dlp & deno), browser extension files, and Native Messaging host registration so the browser extension auto-launches the app when needed."
+    !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Installs Syntax Downloader, bundled media engines (yt-dlp, deno, ffmpeg), and Native Messaging host registration so the browser extension auto-launches the app when needed."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Creates a Desktop shortcut for quick access."
     !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Starts Syntax Downloader minimized in the system tray at Windows sign-in."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END

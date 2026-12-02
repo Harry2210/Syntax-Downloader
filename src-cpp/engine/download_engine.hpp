@@ -131,6 +131,7 @@ public:
         const std::function<void(uint64_t downloaded, uint64_t total)>& progress_cb,
         std::wstring& installer_path_out,
         std::string& err_out);
+    bool launch_in_app_update_installer(const std::wstring& installer_path, std::string& err_out);
     void request_focus();
 
     // Helpers used by workers and media downloader
@@ -181,5 +182,12 @@ private:
     void track_helper(std::thread t);
     EngineCallbacks copy_callbacks();
 };
+
+std::string build_in_app_update_script(
+    const std::string& installer_path_utf8,
+    const std::string& install_dir_utf8,
+    const std::string& relaunch_exe_utf8,
+    bool has_uninstaller);
+bool verify_pe_executable_file(const std::wstring& path, std::string& err_out);
 
 } // namespace sdl::engine

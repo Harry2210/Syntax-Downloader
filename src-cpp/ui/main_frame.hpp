@@ -110,6 +110,7 @@ private:
     std::map<std::string, int> row_index_by_id_;
     bool modal_open_ = false;
     bool force_quit_ = false;
+    std::optional<engine::UpdateCheckResult> pending_update_;
 
     struct UiEvent {
         enum class Type { New, Progress, Complete, Error, Paused, Resumed, Cancelled, Speed, Focus, UpdateCheck };
@@ -118,6 +119,7 @@ private:
         uint64_t speed = 0;
         size_t active_count = 0;
         engine::UpdateCheckResult update_res;
+        bool update_show_no_update_msg = false;
     };
     std::mutex event_mtx_;
     std::queue<UiEvent> event_queue_;
@@ -166,6 +168,7 @@ private:
     void ShowContextMenu(POINT screen_pt);
     void RestoreAndFocus();
     void CheckForUpdatesAsync(bool show_no_update_msg);
+    void ShowPendingUpdateIfReady();
 
     std::vector<engine::Download> SelectedDownloads() const;
     void OpenSelectedFile();

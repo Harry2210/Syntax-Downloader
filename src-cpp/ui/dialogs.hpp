@@ -72,6 +72,7 @@ class COptionsDialog : public CDialog {
 public:
     explicit COptionsDialog(engine::DownloadEngine& engine);
     bool settings_saved() const { return saved_; }
+    bool install_launched() const { return install_launched_; }
 
 protected:
     void OnInitDialog() override;
@@ -83,6 +84,7 @@ private:
     engine::DownloadEngine& engine_;
     JsonValue settings_;
     bool saved_ = false;
+    bool install_launched_ = false;
 
     CTabCtrl tabs_;
     std::vector<std::vector<HWND>> tab_pages_;

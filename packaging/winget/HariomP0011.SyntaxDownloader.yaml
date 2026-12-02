@@ -18,7 +18,7 @@ Installers:
     Scope: user
     InstallerType: nullsoft
     InstallerUrl: https://github.com/hariomp0011/Syntax-downloader/releases/download/2.0.0/Syntax-Downloader-Setup-2.0.0.exe
-    InstallerSha256: 23D636CF72B4EFFA8FC42F1A939E74580AACE78E92F3F5662FE968F25ED58E8D
+    InstallerSha256: 0B0438799984E282C9111B885122C3F47EAC86BB5E5E6EAE54518460703FCC47
     InstallerSwitches:
       Silent: /S
 ManifestType: singleton

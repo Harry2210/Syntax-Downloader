@@ -597,6 +597,49 @@ int main() {
         remove_dir_recursive(data_dir);
     }
 
+    // 14. In-app updater script generation & PE executable verification
+    std::cout << "Test 14: In-App Updater & PE Verification\n" << std::flush;
+    {
+        std::string inst_script = build_in_app_update_script(
+            "C:\\Temp\\setup.exe",
+            "C:\\Users\\test\\AppData\\Local\\Programs\\Syntax Downloader",
+            "C:\\Users\\test\\AppData\\Local\\Programs\\Syntax Downloader\\syntax-downloader.exe",
+            true);
+        CHECK(inst_script.find("\"C:\\Temp\\setup.exe\" /S /D=C:\\Users\\test\\AppData\\Local\\Programs\\Syntax Downloader") != std::string::npos);
+        CHECK(inst_script.find("start \"\" \"C:\\Users\\test\\AppData\\Local\\Programs\\Syntax Downloader\\syntax-downloader.exe\"") != std::string::npos);
+
+        std::string fresh_script = build_in_app_update_script(
+            "C:\\Temp\\setup.exe",
+            "C:\\Portable",
+            "C:\\Users\\test\\AppData\\Local\\Programs\\Syntax Downloader\\syntax-downloader.exe",
+            false);
+        CHECK(fresh_script.find("\"C:\\Temp\\setup.exe\" /S\r\n") != std::string::npos);
+        CHECK(fresh_script.find("/D=") == std::string::npos);
+
+        std::wstring upd_dir = make_temp_test_dir(L"upd_pe");
+        std::wstring html_file = join_path(upd_dir, L"bad.exe");
+        std::wstring tiny_mz = join_path(upd_dir, L"tiny.exe");
+        std::wstring valid_pe = join_path(upd_dir, L"good.exe");
+
+        std::string html(70000, ' ');
+        html[0] = '<'; html[1] = 'h';
+        CHECK(write_bytes_atomic(html_file, html.data(), html.size()));
+        std::string err;
+        CHECK(!verify_pe_executable_file(html_file, err));
+
+        std::string tiny(1024, '\0');
+        tiny[0] = 'M'; tiny[1] = 'Z';
+        CHECK(write_bytes_atomic(tiny_mz, tiny.data(), tiny.size()));
+        CHECK(!verify_pe_executable_file(tiny_mz, err));
+
+        std::string pe(70000, '\0');
+        pe[0] = 'M'; pe[1] = 'Z';
+        CHECK(write_bytes_atomic(valid_pe, pe.data(), pe.size()));
+        CHECK(verify_pe_executable_file(valid_pe, err));
+
+        remove_dir_recursive(upd_dir);
+    }
+
     std::cout << "ALL C++ ENGINE & WIN32 TESTS PASSED\n";
     return 0;
 }

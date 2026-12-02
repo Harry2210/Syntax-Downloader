@@ -18,6 +18,8 @@ namespace {
 constexpr UINT WM_APP_DRAIN_EVENTS = WM_APP + 200;
 constexpr UINT_PTR kSpeedTimerId = 1;
 constexpr UINT_PTR kAutoUpdateTimerId = 2;
+constexpr UINT_PTR kPeriodicUpdateTimerId = 3;
+constexpr UINT kPeriodicUpdateIntervalMs = 4U * 60U * 60U * 1000U;
 
 // Menu & Toolbar Command IDs
 constexpr WORD IDM_ADD_DOWNLOAD = 1001;
@@ -291,6 +293,7 @@ bool CMainFrame::CreateMainWindow(HINSTANCE inst, bool start_minimized) {
     SetTimer(kSpeedTimerId, 1000);
     if (engine_.get_settings().get("autoCheckUpdates").as_bool(true)) {
         SetTimer(kAutoUpdateTimerId, 2500);
+        SetTimer(kPeriodicUpdateTimerId, kPeriodicUpdateIntervalMs);
     }
 
     if (start_minimized) {
@@ -694,15 +697,17 @@ void CMainFrame::DrainEvents() {
                 RestoreAndFocus();
                 break;
             case UiEvent::Type::UpdateCheck:
-                if (ev.update_res.ok && ev.update_res.update_available && !modal_open_) {
+                if (ev.update_res.ok && ev.update_res.update_available) {
+                    pending_update_ = std::move(ev.update_res);
+                    ShowPendingUpdateIfReady();
+                } else if (ev.update_show_no_update_msg && !modal_open_) {
                     modal_open_ = true;
-                    CUpdateDialog dlg(ev.update_res, &engine_);
-                    dlg.DoModal(hwnd_, GetModuleHandleW(nullptr), L"Update Available", 450, 340);
-                    modal_open_ = false;
-                    if (dlg.install_launched()) {
-                        force_quit_ = true;
-                        DestroyWindow(hwnd_);
+                    if (!ev.update_res.ok) {
+                        MessageBoxW(hwnd_, utf8_to_wide(ev.update_res.error).c_str(), L"Update Check", MB_ICONWARNING | MB_OK);
+                    } else {
+                        MessageBoxW(hwnd_, L"Syntax Downloader is up to date.", L"Update Check", MB_ICONINFORMATION | MB_OK);
                     }
+                    modal_open_ = false;
                 }
                 break;
         }
@@ -1315,14 +1320,26 @@ void CMainFrame::ShowOptionsDialog() {
     modal_open_ = true;
     COptionsDialog dlg(engine_);
     dlg.DoModal(hwnd_, GetModuleHandleW(nullptr), L"Options", 528, 434);
+    modal_open_ = false;
+    if (dlg.install_launched()) {
+        force_quit_ = true;
+        DestroyWindow(hwnd_);
+        return;
+    }
     if (dlg.settings_saved()) {
-        std::string new_theme = engine_.get_settings().get("theme").as_string("light");
+        auto cfg = engine_.get_settings();
+        std::string new_theme = cfg.get("theme").as_string("light");
         if (new_theme != theme_.id) {
             ApplyTheme(new_theme, false);
         }
+        if (cfg.get("autoCheckUpdates").as_bool(true)) {
+            SetTimer(kPeriodicUpdateTimerId, kPeriodicUpdateIntervalMs);
+        } else {
+            KillTimer(kPeriodicUpdateTimerId);
+        }
         RefreshAllViews();
     }
-    modal_open_ = false;
+    ShowPendingUpdateIfReady();
 }
 
 void CMainFrame::ShowExtensionDialog() {
@@ -1352,19 +1369,37 @@ void CMainFrame::RestoreAndFocus() {
 void CMainFrame::CheckForUpdatesAsync(bool show_no_update_msg) {
     std::thread([this, show_no_update_msg]() {
         auto res = engine_.check_for_updates();
-        if (res.ok && res.update_available) {
+        if ((res.ok && res.update_available) || show_no_update_msg) {
             UiEvent ev;
             ev.type = UiEvent::Type::UpdateCheck;
             ev.update_res = std::move(res);
+            ev.update_show_no_update_msg = show_no_update_msg;
             EnqueueEvent(std::move(ev));
-        } else if (show_no_update_msg) {
-            if (!res.ok) {
-                MessageBoxW(nullptr, utf8_to_wide(res.error).c_str(), L"Update Check", MB_ICONWARNING | MB_OK);
-            } else {
-                MessageBoxW(nullptr, L"Syntax Downloader is up to date.", L"Update Check", MB_ICONINFORMATION | MB_OK);
-            }
         }
     }).detach();
+}
+
+void CMainFrame::ShowPendingUpdateIfReady() {
+    if (!pending_update_ || modal_open_) return;
+    auto res = std::move(*pending_update_);
+    pending_update_.reset();
+    if (!res.ok || !res.update_available) return;
+
+    if (!::IsWindowVisible(hwnd_) || ::IsIconic(hwnd_)) {
+        tray_.show_balloon(
+            L"Update Available",
+            L"Syntax Downloader v" + utf8_to_wide(res.remote_version) + L" is ready to install.");
+        RestoreAndFocus();
+    }
+
+    modal_open_ = true;
+    CUpdateDialog dlg(res, &engine_);
+    dlg.DoModal(hwnd_, GetModuleHandleW(nullptr), L"Update Available", 450, 340);
+    modal_open_ = false;
+    if (dlg.install_launched()) {
+        force_quit_ = true;
+        DestroyWindow(hwnd_);
+    }
 }
 
 std::vector<engine::Download> CMainFrame::SelectedDownloads() const {
@@ -2011,9 +2046,14 @@ LRESULT CMainFrame::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
                 std::wstring txt = L"Speed: " + utf8_to_wide(format_speed(spd));
                 ::SetWindowTextW(lbl_stats_title_, txt.c_str());
                 UpdateStatsAndStatusBar();
+                ShowPendingUpdateIfReady();
             } else if (wp == kAutoUpdateTimerId) {
                 KillTimer(kAutoUpdateTimerId);
                 CheckForUpdatesAsync(false);
+            } else if (wp == kPeriodicUpdateTimerId) {
+                if (engine_.get_settings().get("autoCheckUpdates").as_bool(true)) {
+                    CheckForUpdatesAsync(false);
+                }
             }
             return 0;
 
@@ -2093,6 +2133,7 @@ LRESULT CMainFrame::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
             }
             KillTimer(kSpeedTimerId);
             KillTimer(kAutoUpdateTimerId);
+            KillTimer(kPeriodicUpdateTimerId);
             clipboard_.detach();
             tray_.destroy();
             engine_.stop_all_services();

@@ -154,7 +154,7 @@ std::string normalize_update_feed_url(const std::string& configured) {
     return clean;
 }
 
-void run_hidden_process(const std::wstring& exe_and_args) {
+bool run_hidden_process(const std::wstring& exe_and_args) {
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
@@ -163,7 +163,9 @@ void run_hidden_process(const std::wstring& exe_and_args) {
                        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        return true;
     }
+    return false;
 }
 
 void apply_proxy_and_ua_from_settings(const JsonValue& settings) {
@@ -1988,8 +1990,9 @@ UpdateCheckResult DownloadEngine::check_for_updates() {
     HttpRequest req;
     req.method = "GET";
     req.url = target;
-    req.connect_timeout_ms = 6000;
-    req.read_timeout_ms = 6000;
+    req.connect_timeout_ms = 10000;
+    req.read_timeout_ms = 12000;
+    req.max_redirects = 10;
     req.headers.emplace_back("User-Agent", "Syntax-Downloader");
     req.headers.emplace_back("Cache-Control", "no-cache, no-store, must-revalidate");
     req.headers.emplace_back("Pragma", "no-cache");
@@ -2055,8 +2058,9 @@ bool DownloadEngine::download_and_launch_update(
     HttpRequest req;
     req.method = "GET";
     req.url = target_url;
-    req.connect_timeout_ms = 12000;
-    req.read_timeout_ms = 30000;
+    req.connect_timeout_ms = 15000;
+    req.read_timeout_ms = 60000;
+    req.max_redirects = 10;
     HttpResult hr = http_execute(
         req, control,
         [&](const HttpResponse& r, std::string& cb_err) -> bool {
@@ -2085,6 +2089,10 @@ bool DownloadEngine::download_and_launch_update(
         err_out = hr.cancelled ? "Update download cancelled." : hr.error;
         return false;
     }
+    if (!verify_pe_executable_file(out_path, err_out)) {
+        win32::remove_file(out_path);
+        return false;
+    }
     if (!info.installer_sha256.empty()) {
         std::string norm_err;
         auto expected = normalize_sha256(info.installer_sha256, &norm_err);
@@ -2100,6 +2108,94 @@ bool DownloadEngine::download_and_launch_update(
         }
     }
     installer_path_out = out_path;
+    return true;
+}
+
+bool verify_pe_executable_file(const std::wstring& path, std::string& err_out) {
+    uint64_t sz = 0;
+    if (!win32::get_file_size(path, sz, &err_out)) {
+        return false;
+    }
+    if (sz < 65536ULL) {
+        err_out = "Downloaded update file is incomplete or not a valid installer.";
+        return false;
+    }
+    win32::Win32File f;
+    if (!f.open(path, win32::Win32File::OpenMode::ReadExisting, false, &err_out)) {
+        return false;
+    }
+    uint8_t magic[2]{};
+    size_t got = 0;
+    if (!f.read_seq(magic, 2, got, &err_out) || got < 2 || magic[0] != 'M' || magic[1] != 'Z') {
+        err_out = "Downloaded update is not a valid Windows executable (.exe).";
+        return false;
+    }
+    return true;
+}
+
+std::string build_in_app_update_script(
+    const std::string& installer_path_utf8,
+    const std::string& install_dir_utf8,
+    const std::string& relaunch_exe_utf8,
+    bool has_uninstaller) {
+    std::string script = "@echo off\r\n"
+                         "ping 127.0.0.1 -n 3 >nul\r\n";
+    if (has_uninstaller && !install_dir_utf8.empty()) {
+        script += "\"" + installer_path_utf8 + "\" /S /D=" + install_dir_utf8 + "\r\n";
+    } else {
+        script += "\"" + installer_path_utf8 + "\" /S\r\n";
+    }
+    script += "del /f /q \"" + installer_path_utf8 + "\" >nul 2>&1\r\n";
+    if (!relaunch_exe_utf8.empty()) {
+        script += "start \"\" \"" + relaunch_exe_utf8 + "\"\r\n";
+    }
+    script += "del /f /q \"%~f0\" >nul 2>&1\r\n";
+    return script;
+}
+
+bool DownloadEngine::launch_in_app_update_installer(const std::wstring& installer_path, std::string& err_out) {
+    if (!win32::file_exists(installer_path)) {
+        err_out = "Downloaded installer file is missing.";
+        return false;
+    }
+
+    std::wstring exe_path = win32::get_exe_path();
+    std::wstring exe_dir = win32::dirname_wide(exe_path);
+    bool has_uninst = !exe_dir.empty() && win32::file_exists(win32::join_path(exe_dir, L"Uninstall.exe"));
+
+    std::wstring relaunch_exe = exe_path;
+    if (!has_uninst) {
+        wchar_t local_app[MAX_PATH]{};
+        DWORD len = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
+        if (len > 0 && len < MAX_PATH) {
+            relaunch_exe = win32::join_path(
+                win32::join_path(std::wstring(local_app), L"Programs\\Syntax Downloader"),
+                L"syntax-downloader.exe");
+        }
+    }
+
+    std::string script = build_in_app_update_script(
+        wide_to_utf8(installer_path),
+        wide_to_utf8(exe_dir),
+        wide_to_utf8(relaunch_exe),
+        has_uninst);
+
+    wchar_t tmp_buf[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tmp_buf);
+    std::wstring script_path = win32::join_path(
+        tmp_buf, L"syntax-update-" + std::to_wstring(GetCurrentProcessId()) + L".cmd");
+
+    if (!win32::write_bytes_atomic(script_path, script.data(), script.size(), &err_out)) {
+        err_out = "Could not prepare in-app updater script: " + err_out;
+        return false;
+    }
+
+    std::wstring cmd = L"cmd.exe /d /c \"" + script_path + L"\"";
+    if (!run_hidden_process(cmd)) {
+        win32::remove_file(script_path);
+        err_out = "Failed to start silent in-app updater process.";
+        return false;
+    }
     return true;
 }
 

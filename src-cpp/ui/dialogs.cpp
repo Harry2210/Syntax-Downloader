@@ -756,6 +756,7 @@ bool COptionsDialog::OnCommand(WORD id, WORD code, HWND) {
     }
     if (id == IDC_OPT_CHECK_NOW && code == BN_CLICKED) {
         ::SetWindowTextW(lbl_update_status_, L"Checking for updates...");
+        ::UpdateWindow(hwnd_);
         ::EnableWindow(btn_check_now_, FALSE);
         auto res = engine_.check_for_updates();
         ::EnableWindow(btn_check_now_, TRUE);
@@ -766,6 +767,10 @@ bool COptionsDialog::OnCommand(WORD id, WORD code, HWND) {
             ::SetWindowTextW(lbl_update_status_, msg.c_str());
             CUpdateDialog dlg(res, &engine_);
             dlg.DoModal(hwnd_, GetModuleHandleW(nullptr), L"Update Available", 450, 340);
+            if (dlg.install_launched()) {
+                install_launched_ = true;
+                EndDialog(IDOK);
+            }
         } else {
             ::SetWindowTextW(lbl_update_status_, L"You are running the latest version.");
         }
@@ -831,17 +836,24 @@ LRESULT COptionsDialog::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
 CExtensionDialog::CExtensionDialog(engine::DownloadEngine& engine) : engine_(engine) {}
 
 void CExtensionDialog::OnInitDialog() {
+    bool has_ext_dir = !win32::resolve_resource_path(L"extension").empty();
     CreateLabel(
         L"Install the Syntax Downloader Browser Extension to catch downloads from Chrome, Edge, and Brave, "
         L"accelerate file transfers, and capture streaming media.",
         16, 16, 408, 40);
     CreateButton(L"Download Extension (.ZIP)", 16, 66, 180, 26, IDC_EXT_DOWNLOAD, true);
-    CreateButton(L"Open Extension Folder", 204, 66, 160, 26, IDC_EXT_OPEN_DIR);
+    if (has_ext_dir) {
+        CreateButton(L"Open Extension Folder", 204, 66, 160, 26, IDC_EXT_OPEN_DIR);
+    }
     CreateGroupBox(L"Quick setup", 16, 104, 408, 102);
     CreateLabel(
-        L"1. Download and extract the extension package (or open the extension folder).\r\n"
-        L"2. Open chrome://extensions or edge://extensions and enable Developer mode.\r\n"
-        L"3. Click Load unpacked and select the extension folder.",
+        has_ext_dir
+            ? L"1. Download and extract the extension package (or open the extension folder).\r\n"
+              L"2. Open chrome://extensions or edge://extensions and enable Developer mode.\r\n"
+              L"3. Click Load unpacked and select the extension folder."
+            : L"1. Click Download Extension (.ZIP) and extract the archive into a folder.\r\n"
+              L"2. Open chrome://extensions or edge://extensions and enable Developer mode.\r\n"
+              L"3. Click Load unpacked and select that extracted folder.",
         28, 126, 384, 70);
     CreateButton(L"Close", 344, 218, 80, 26, IDCANCEL);
 }
@@ -916,20 +928,18 @@ void CUpdateDialog::OnInitDialog() {
     ::SendMessageW(pb_prog_, PBM_SETRANGE, 0, MAKELPARAM(0, 100));
     lbl_prog_ = CreateLabel(L"Ready to download update.", 16, 248, 412, 18, IDC_UPD_STATUS);
 
-    btn_dl_ = CreateButton(engine_ ? L"Download & Install" : L"Download Update", 196, 274, 140, 26, IDC_UPD_DOWNLOAD, true);
+    btn_dl_ = CreateButton(L"Update Now", 196, 274, 140, 26, IDC_UPD_DOWNLOAD, true);
     CreateButton(L"Later", 346, 274, 82, 26, IDCANCEL);
 }
 
 bool CUpdateDialog::OnCommand(WORD id, WORD code, HWND) {
     if (id == IDC_UPD_DOWNLOAD && code == BN_CLICKED) {
         if (!engine_) {
-            std::string url = !info_.installer_url.empty() ? info_.installer_url : info_.download_url;
-            if (!url.empty()) win32::open_with_shell(utf8_to_wide(url));
-            EndDialog(IDOK);
+            MessageBoxW(hwnd_, L"In-app updater is unavailable in this dialog context.", L"Update Error", MB_ICONERROR | MB_OK);
             return true;
         }
         ::EnableWindow(btn_dl_, FALSE);
-        ::SetWindowTextW(lbl_prog_, L"Downloading installer...");
+        ::SetWindowTextW(lbl_prog_, L"Downloading update inside Syntax Downloader...");
         HWND target = hwnd_;
         auto alive = alive_;
         auto cancel = cancel_flag_;
@@ -986,10 +996,18 @@ LRESULT CUpdateDialog::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
                 MessageBoxW(hwnd_, utf8_to_wide(dm->error).c_str(), L"Update Error", MB_ICONERROR | MB_OK);
             } else {
                 ::SendMessageW(pb_prog_, PBM_SETPOS, 100, 0);
-                ::SetWindowTextW(lbl_prog_, L"Launching installer...");
-                ShellExecuteW(hwnd_, L"open", dm->installer_path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-                install_launched_ = true;
-                EndDialog(IDOK);
+                ::SetWindowTextW(lbl_prog_, L"Installing update & restarting app...");
+                ::UpdateWindow(hwnd_);
+                std::string launch_err;
+                if (!engine_ || !engine_->launch_in_app_update_installer(dm->installer_path, launch_err)) {
+                    ::EnableWindow(btn_dl_, TRUE);
+                    std::wstring werr = utf8_to_wide(launch_err.empty() ? "Could not start silent updater." : launch_err);
+                    ::SetWindowTextW(lbl_prog_, werr.c_str());
+                    MessageBoxW(hwnd_, werr.c_str(), L"Update Error", MB_ICONERROR | MB_OK);
+                } else {
+                    install_launched_ = true;
+                    EndDialog(IDOK);
+                }
             }
             delete dm;
         }
