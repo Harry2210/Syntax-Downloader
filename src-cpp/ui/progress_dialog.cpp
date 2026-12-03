@@ -141,8 +141,9 @@ void CDownloadProgressDlg::RefreshControls() {
     int pos = static_cast<int>(std::clamp(dl_.progress * 10.0, 0.0, 1000.0));
     ::SendMessageW(pb_total_, PBM_SETPOS, static_cast<WPARAM>(pos), 0);
 
-    bool is_done = (dl_.status == "complete" || dl_.status == "cancelled");
-    bool can_resume = (dl_.status == "paused" || dl_.status == "error");
+    bool is_done = (dl_.status == "complete");
+    bool can_resume = (dl_.status == "paused" || dl_.status == "error" ||
+                       dl_.status == "cancelled");
     ::SetWindowTextW(btn_pause_, can_resume ? L"Resume" : L"Pause");
     ::EnableWindow(btn_pause_, is_done ? FALSE : TRUE);
     ::EnableWindow(btn_cancel_, is_done ? FALSE : TRUE);
@@ -227,7 +228,8 @@ LRESULT CDownloadProgressDlg::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND: {
             WORD id = LOWORD(wp);
             if (id == IDC_PROG_PAUSE) {
-                if (dl_.status == "paused" || dl_.status == "error") engine_.resume_download(id_);
+                if (dl_.status == "paused" || dl_.status == "error" ||
+                    dl_.status == "cancelled") engine_.resume_download(id_);
                 else engine_.pause_download(id_);
                 if (auto cur = engine_.get_download(id_)) UpdateSnapshot(*cur);
                 return 0;

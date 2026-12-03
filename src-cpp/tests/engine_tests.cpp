@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -61,8 +62,10 @@ static void remove_dir_recursive(const std::wstring& dir) {
 // Local Winsock2 HTTP server supporting Range requests and chunked responses for real socket tests.
 class LocalHttpTestServer {
 public:
-    explicit LocalHttpTestServer(std::vector<uint8_t> payload, bool support_ranges = true)
-        : payload_(std::move(payload)), support_ranges_(support_ranges) {}
+    explicit LocalHttpTestServer(std::vector<uint8_t> payload, bool support_ranges = true,
+                                  size_t send_chunk = 0, int send_delay_ms = 0)
+        : payload_(std::move(payload)), support_ranges_(support_ranges),
+          send_chunk_(send_chunk), send_delay_ms_(send_delay_ms) {}
     ~LocalHttpTestServer() { stop(); }
 
     uint16_t start() {
@@ -103,10 +106,13 @@ public:
     }
 
     std::atomic<int> range_requests{0};
+    std::atomic<uint64_t> last_range_start{0};
 
 private:
     std::vector<uint8_t> payload_;
     bool support_ranges_ = true;
+    size_t send_chunk_ = 0;
+    int send_delay_ms_ = 0;
     SOCKET listen_sock_ = INVALID_SOCKET;
     uint16_t port_ = 0;
     std::atomic<bool> running_{false};
@@ -134,6 +140,7 @@ private:
                 uint64_t end = spec.substr(dash + 1).empty()
                     ? (payload_.size() - 1)
                     : std::strtoull(spec.substr(dash + 1).c_str(), nullptr, 10);
+                last_range_start.store(start);
                 end = std::min<uint64_t>(end, payload_.size() - 1);
                 uint64_t len = (end >= start) ? (end - start + 1) : 0;
 
@@ -147,7 +154,23 @@ private:
                     "Connection: close\r\n\r\n";
                 send(c, hdr.data(), static_cast<int>(hdr.size()), 0);
                 if (len > 0) {
-                    send(c, reinterpret_cast<const char*>(payload_.data() + start), static_cast<int>(len), 0);
+                    if (send_chunk_ == 0) {
+                        send(c, reinterpret_cast<const char*>(payload_.data() + start), static_cast<int>(len), 0);
+                    } else {
+                        uint64_t off = start;
+                        while (off <= end && running_.load(std::memory_order_seq_cst)) {
+                            size_t n = static_cast<size_t>(
+                                std::min<uint64_t>(send_chunk_, end - off + 1));
+                            if (send(c, reinterpret_cast<const char*>(payload_.data() + off),
+                                     static_cast<int>(n), 0) <= 0) {
+                                break;
+                            }
+                            off += n;
+                            if (send_delay_ms_ > 0) {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(send_delay_ms_));
+                            }
+                        }
+                    }
                 }
                 closesocket(c);
                 return;
@@ -381,6 +404,289 @@ int main() {
             if (!done) {
                 auto cur = engine.get_download(dl->id);
                 if (cur) std::cerr << "Test 8 final status=" << cur->status << " stage=" << cur->stage << " err=" << cur->error.value_or("") << "\n";
+            }
+            CHECK(done);
+        }
+        server.stop();
+        remove_dir_recursive(data_dir);
+        remove_dir_recursive(save_dir);
+    }
+
+    // 8b. Resume keeps partial bytes even when an earlier probe misreported
+    // range support (the server is re-probed at the exact resume offset).
+    std::cout << "Test 8b: Resume offset probe\n" << std::flush;
+    {
+        std::vector<uint8_t> payload(512 * 1024);
+        for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>((i * 7) & 0xFF);
+        std::string expected_sha = sha256_hex(payload.data(), payload.size());
+
+        LocalHttpTestServer server(payload, true);
+        uint16_t port = server.start();
+        CHECK(port > 0);
+        std::wstring data_dir = make_temp_test_dir(L"resume_offset_data");
+        std::wstring save_dir = make_temp_test_dir(L"resume_offset_save");
+        {
+            DownloadEngine engine(data_dir);
+            JsonValue upd = JsonValue::object();
+            upd.set("organizeByCategory", false);
+            engine.update_settings(upd);
+
+            JsonValue opts = JsonValue::object();
+            opts.set("startImmediate", false);
+            opts.set("sha256", expected_sha);
+            std::string err;
+            auto dl = engine.add_download("http://127.0.0.1:" + std::to_string(port) + "/resume-kept.bin",
+                                          "resume-kept.bin", wide_to_utf8(save_dir), opts, err);
+            CHECK(dl.has_value());
+
+            const uint64_t partial = 64 * 1024;
+            std::wstring tmp_path = join_path(save_dir, L"resume-kept.bin.syntax_tmp");
+            std::ofstream out(wide_to_utf8(tmp_path), std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(partial));
+            out.close();
+
+            engine.mutate_download(dl->id, [&](Download& cur) {
+                cur.total_size = payload.size();
+                cur.downloaded_size = partial;
+                cur.progress = 12.5;
+                cur.resumable = false; // stale probe result
+                cur.etag = "\"etag-v1\"";
+                cur.segments = {Segment{0, 0, static_cast<uint64_t>(payload.size()) - 1, partial}};
+            }, true);
+
+            CHECK(engine.resume_download(dl->id));
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            auto shortly = engine.get_download(dl->id);
+            CHECK(shortly.has_value());
+            CHECK(shortly->downloaded_size >= partial);
+
+            bool done = false;
+            for (int i = 0; i < 120; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                auto cur = engine.get_download(dl->id);
+                if (cur && cur->status == "complete") {
+                    CHECK(cur->hash_verified == true);
+                    CHECK(cur->downloaded_size == payload.size());
+                    CHECK(server.last_range_start.load() >= partial);
+                    done = true;
+                    break;
+                }
+                if (cur && cur->status == "error") {
+                    std::cerr << "Test 8b error: " << cur->error.value_or("") << "\n";
+                    break;
+                }
+            }
+            CHECK(done);
+        }
+        server.stop();
+        remove_dir_recursive(data_dir);
+        remove_dir_recursive(save_dir);
+    }
+
+    // 8c. Re-adding the same URL must continue the existing partial instead of
+    // truncating its temporary file and starting over.
+    std::cout << "Test 8c: Duplicate add keeps partial\n" << std::flush;
+    {
+        std::vector<uint8_t> payload(256 * 1024);
+        for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>((i * 13) & 0xFF);
+        std::string expected_sha = sha256_hex(payload.data(), payload.size());
+
+        LocalHttpTestServer server(payload, true);
+        uint16_t port = server.start();
+        CHECK(port > 0);
+        std::wstring data_dir = make_temp_test_dir(L"dup_data");
+        std::wstring save_dir = make_temp_test_dir(L"dup_save");
+        {
+            DownloadEngine engine(data_dir);
+            JsonValue upd = JsonValue::object();
+            upd.set("organizeByCategory", false);
+            engine.update_settings(upd);
+
+            std::string url = "http://127.0.0.1:" + std::to_string(port) + "/dup.bin";
+            JsonValue opts = JsonValue::object();
+            opts.set("startImmediate", false);
+            opts.set("sha256", expected_sha);
+            std::string err;
+            auto first = engine.add_download(url, std::string("dup.bin"), wide_to_utf8(save_dir), opts, err);
+            CHECK(first.has_value());
+
+            const uint64_t partial = 32 * 1024;
+            std::wstring tmp_path = join_path(save_dir, L"dup.bin.syntax_tmp");
+            std::ofstream out(wide_to_utf8(tmp_path), std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(partial));
+            out.close();
+
+            engine.mutate_download(first->id, [&](Download& cur) {
+                cur.total_size = payload.size();
+                cur.downloaded_size = partial;
+                cur.progress = 12.5;
+                cur.segments = {Segment{0, 0, static_cast<uint64_t>(payload.size()) - 1, partial}};
+            }, true);
+
+            JsonValue again = JsonValue::object();
+            again.set("startImmediate", true);
+            auto second = engine.add_download(url, std::string("dup.bin"), wide_to_utf8(save_dir), again, err);
+            CHECK(second.has_value());
+            CHECK(second->id == first->id);
+            CHECK(second->downloaded_size >= partial);
+            CHECK(engine.get_downloads().size() == 1);
+
+            bool done = false;
+            for (int i = 0; i < 120; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                auto cur = engine.get_download(first->id);
+                if (cur && cur->status == "complete") {
+                    CHECK(cur->downloaded_size == payload.size());
+                    CHECK(server.last_range_start.load() >= partial);
+                    done = true;
+                    break;
+                }
+                if (cur && cur->status == "error") {
+                    std::cerr << "Test 8c error: " << cur->error.value_or("") << "\n";
+                    break;
+                }
+            }
+            CHECK(done);
+        }
+        server.stop();
+        remove_dir_recursive(data_dir);
+        remove_dir_recursive(save_dir);
+    }
+
+    // 8d. Cancelling a download must keep its partial file so that Resume can
+    // continue instead of silently restarting from zero.
+    std::cout << "Test 8d: Cancel keeps partial\n" << std::flush;
+    {
+        std::vector<uint8_t> payload(8 * 1024 * 1024);
+        for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>((i * 17) & 0xFF);
+        std::string expected_sha = sha256_hex(payload.data(), payload.size());
+
+        LocalHttpTestServer server(payload, true, 32 * 1024, 8);
+        uint16_t port = server.start();
+        CHECK(port > 0);
+        std::wstring data_dir = make_temp_test_dir(L"cancel_data");
+        std::wstring save_dir = make_temp_test_dir(L"cancel_save");
+        {
+            DownloadEngine engine(data_dir);
+            JsonValue upd = JsonValue::object();
+            upd.set("organizeByCategory", false);
+            engine.update_settings(upd);
+
+            JsonValue opts = JsonValue::object();
+            opts.set("startImmediate", true);
+            opts.set("sha256", expected_sha);
+            opts.set("maxSegments", static_cast<int64_t>(4));
+            std::string err;
+            auto dl = engine.add_download("http://127.0.0.1:" + std::to_string(port) + "/cancel.bin",
+                                          std::string("cancel.bin"), wide_to_utf8(save_dir), opts, err);
+            CHECK(dl.has_value());
+
+            uint64_t seen = 0;
+            for (int i = 0; i < 300; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                auto cur = engine.get_download(dl->id);
+                if (!cur) break;
+                if (cur->downloaded_size >= 512 * 1024) {
+                    seen = cur->downloaded_size;
+                    break;
+                }
+                if (cur->status == "complete" || cur->status == "error") break;
+            }
+            CHECK(seen >= 512 * 1024);
+
+            CHECK(engine.cancel_download(dl->id));
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+            std::wstring tmp_path = join_path(save_dir, L"cancel.bin.syntax_tmp");
+            CHECK(file_exists(tmp_path));
+
+            auto cancelled = engine.get_download(dl->id);
+            CHECK(cancelled.has_value());
+            CHECK(cancelled->status == "cancelled");
+            CHECK(cancelled->downloaded_size >= 512 * 1024);
+            const uint64_t cancelled_size = cancelled->downloaded_size;
+
+            CHECK(engine.resume_download(dl->id));
+            bool done = false;
+            uint64_t min_after_resume = cancelled_size;
+            for (int i = 0; i < 240; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                auto cur = engine.get_download(dl->id);
+                if (cur) min_after_resume = std::min(min_after_resume, cur->downloaded_size);
+                if (cur && cur->status == "complete") {
+                    CHECK(cur->hash_verified == true);
+                    CHECK(cur->downloaded_size == payload.size());
+                    CHECK(min_after_resume >= cancelled_size);
+                    done = true;
+                    break;
+                }
+                if (cur && cur->status == "error") {
+                    std::cerr << "Test 8d error: " << cur->error.value_or("") << "\n";
+                    break;
+                }
+            }
+            CHECK(done);
+        }
+        server.stop();
+        remove_dir_recursive(data_dir);
+        remove_dir_recursive(save_dir);
+    }
+
+    // 8e. A saved record whose partial file was deleted (for example by the old
+    // cancel bug) must restart cleanly instead of hanging on missing bytes.
+    std::cout << "Test 8e: Missing partial restarts\n" << std::flush;
+    {
+        std::vector<uint8_t> payload(4 * 1024 * 1024);
+        for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>((i * 29) & 0xFF);
+        std::string expected_sha = sha256_hex(payload.data(), payload.size());
+
+        LocalHttpTestServer server(payload, true, 64 * 1024, 4);
+        uint16_t port = server.start();
+        CHECK(port > 0);
+        std::wstring data_dir = make_temp_test_dir(L"missing_data");
+        std::wstring save_dir = make_temp_test_dir(L"missing_save");
+        {
+            DownloadEngine engine(data_dir);
+            JsonValue upd = JsonValue::object();
+            upd.set("organizeByCategory", false);
+            engine.update_settings(upd);
+
+            JsonValue opts = JsonValue::object();
+            opts.set("startImmediate", false);
+            opts.set("sha256", expected_sha);
+            std::string err;
+            auto dl = engine.add_download("http://127.0.0.1:" + std::to_string(port) + "/missing.bin",
+                                          std::string("missing.bin"), wide_to_utf8(save_dir), opts, err);
+            CHECK(dl.has_value());
+
+            const uint64_t partial = 1024 * 1024;
+            engine.mutate_download(dl->id, [&](Download& cur) {
+                cur.total_size = payload.size();
+                cur.downloaded_size = partial;
+                cur.progress = 25.0;
+                cur.segments = allocate_segments(payload.size(), 4);
+                cur.segments[0].downloaded = partial / 2;
+                cur.segments[1].downloaded = partial / 2;
+            }, true);
+
+            // No .syntax_tmp on disk: the recorded bytes cannot be reused.
+            CHECK(!file_exists(join_path(save_dir, L"missing.bin.syntax_tmp")));
+            CHECK(engine.resume_download(dl->id));
+
+            bool done = false;
+            for (int i = 0; i < 240; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                auto cur = engine.get_download(dl->id);
+                if (cur && cur->status == "complete") {
+                    CHECK(cur->hash_verified == true);
+                    CHECK(cur->downloaded_size == payload.size());
+                    done = true;
+                    break;
+                }
+                if (cur && cur->status == "error") {
+                    std::cerr << "Test 8e error: " << cur->error.value_or("") << "\n";
+                    break;
+                }
             }
             CHECK(done);
         }

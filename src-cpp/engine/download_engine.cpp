@@ -24,6 +24,14 @@ JsonValue load_json_recover(const std::wstring& path) {
     if (!win32::read_all_bytes(path, raw)) {
         return JsonValue();
     }
+    // Editors such as PowerShell's Set-Content may prepend a UTF-8 BOM; the
+    // JSON parser would reject the file and the engine would then persist an
+    // empty list, silently losing every saved download.
+    if (raw.size() >= 3 && static_cast<unsigned char>(raw[0]) == 0xEF &&
+        static_cast<unsigned char>(raw[1]) == 0xBB &&
+        static_cast<unsigned char>(raw[2]) == 0xBF) {
+        raw.erase(0, 3);
+    }
     auto parsed = JsonValue::parse(raw);
     if (parsed) return *parsed;
 
@@ -46,9 +54,12 @@ void apply_download_headers(HttpRequest& req, const Download& d) {
 }
 
 bool probe_remote(const Download& d, const std::atomic<uint8_t>& control, ProbeInfo& out,
-                  bool& cancelled, std::string& err_out) {
+                  bool& cancelled, std::string& err_out, uint64_t range_start = 0) {
     cancelled = false;
     std::string last_err = "the server kept returning a temporary error";
+    const std::string range_value = range_start > 0
+        ? ("bytes=" + std::to_string(range_start) + "-" + std::to_string(range_start))
+        : std::string("bytes=0-0");
 
     for (size_t attempt = 0; attempt < kMaxProbeAttempts; ++attempt) {
         if (control.load(std::memory_order_seq_cst) != kControlRunning) {
@@ -61,7 +72,7 @@ bool probe_remote(const Download& d, const std::atomic<uint8_t>& control, ProbeI
         req.connect_timeout_ms = kDownloadConnectTimeoutMs;
         req.read_timeout_ms = kDownloadReadTimeoutMs;
         apply_download_headers(req, d);
-        req.headers.emplace_back("Range", "bytes=0-0");
+        req.headers.emplace_back("Range", range_value);
 
         HttpResponse captured_resp;
         bool has_headers = false;
@@ -96,7 +107,7 @@ bool probe_remote(const Download& d, const std::atomic<uint8_t>& control, ProbeI
                     captured_resp.header("content-type"),
                     captured_resp.header("etag"),
                     captured_resp.header("last-modified"),
-                    out, meta_err)) {
+                    out, meta_err, range_start)) {
                 err_out = meta_err;
                 return false;
             }
@@ -243,18 +254,24 @@ DownloadEngine::DownloadEngine(std::wstring data_dir) : data_dir_(std::move(data
     }
 
     JsonValue loaded_downloads = load_json_recover(win32::join_path(data_dir_, L"downloads.json"));
+    // Accept a single object as a one-element list so a hand-edited file (or a
+    // serializer that unwraps single-element arrays) cannot wipe the list.
+    std::vector<JsonValue> download_items;
     if (loaded_downloads.is_array()) {
-        for (const auto& item : loaded_downloads.as_array()) {
-            Download d = Download::from_json(item);
-            if (d.id.empty() || d.url.empty()) continue;
-            if (d.status == "downloading") {
-                d.status = "paused";
-                d.stage = "Paused";
-                d.speed = 0;
-            }
-            d.average_speed = std::max(d.average_speed, d.speed);
-            downloads_.push_back(std::move(d));
+        download_items = loaded_downloads.as_array();
+    } else if (loaded_downloads.is_object()) {
+        download_items.push_back(loaded_downloads);
+    }
+    for (const auto& item : download_items) {
+        Download d = Download::from_json(item);
+        if (d.id.empty() || d.url.empty()) continue;
+        if (d.status == "downloading") {
+            d.status = "paused";
+            d.stage = "Paused";
+            d.speed = 0;
         }
+        d.average_speed = std::max(d.average_speed, d.speed);
+        downloads_.push_back(std::move(d));
     }
 
     speed_limit_.store(effective_speed_limit(settings_), std::memory_order_seq_cst);
@@ -676,6 +693,67 @@ std::optional<Download> DownloadEngine::add_download(
             delete_download(dup->id, true);
         }
         win32::remove_file(win32::join_path(resolved_dir, utf8_to_wide(clean_name)));
+    } else {
+        // Starting a second transfer for the same destination would reopen the
+        // same .syntax_tmp file in truncate mode and silently destroy the
+        // partial bytes. Reuse the existing record so the download continues
+        // instead of appearing to restart from zero.
+        const std::string clean_url = trim_ascii(url);
+        const std::string dest_dir_utf8 = wide_to_utf8(resolved_dir);
+        std::optional<Download> existing;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            for (const auto& d : downloads_) {
+                if (d.url == clean_url &&
+                    iequals_ascii(d.save_dir, dest_dir_utf8) &&
+                    iequals_ascii(d.filename, clean_name) &&
+                    d.status != "complete") {
+                    existing = d;
+                    break;
+                }
+            }
+        }
+        if (existing) {
+            if (start_immediate && existing->status != "downloading") {
+                std::string resume_err;
+                resume_download(existing->id, nullptr, &resume_err);
+            }
+            return get_download(existing->id);
+        }
+    }
+
+    // A different URL with the same destination name would reuse the same
+    // temporary file and overwrite the other download's bytes. Pick a free
+    // name instead of silently clobbering it.
+    {
+        const std::string dest_dir_utf8 = wide_to_utf8(resolved_dir);
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        auto in_use = [&](const std::string& name) {
+            for (const auto& other : downloads_) {
+                if (other.status != "complete" &&
+                    iequals_ascii(other.save_dir, dest_dir_utf8) &&
+                    iequals_ascii(other.filename, name)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if (in_use(clean_name)) {
+            std::string base = clean_name;
+            std::string ext;
+            size_t dot = base.find_last_of('.');
+            if (dot != std::string::npos && dot > 0) {
+                ext = base.substr(dot);
+                base = base.substr(0, dot);
+            }
+            for (int n = 2; n < 1000; ++n) {
+                std::string candidate = base + " (" + std::to_string(n) + ")" + ext;
+                if (!in_use(candidate)) {
+                    clean_name = candidate;
+                    break;
+                }
+            }
+        }
     }
 
     Download d;
@@ -748,13 +826,9 @@ bool DownloadEngine::start_download(const std::string& id, std::string* err_out)
     existing = get_download(id);
     if (!existing || existing->status == "complete" || existing->status == "cancelled") return true;
 
-    if (!existing->resumable && existing->downloaded_size > 0) {
-        mutate_download(id, [](Download& cur) {
-            cur.downloaded_size = 0;
-            cur.progress = 0.0;
-            for (auto& s : cur.segments) s.downloaded = 0;
-        }, true);
-    }
+    // Never discard partial progress here: run_download re-probes the server
+    // from the exact resume offset and only resets when the bytes genuinely
+    // cannot be reused (changed file, no range support).
 
     std::lock_guard<std::mutex> s_lock(start_mutex_);
     size_t max_concurrent = 3;
@@ -940,7 +1014,14 @@ bool DownloadEngine::run_download(const std::string& id,
 
     ProbeInfo probe;
     bool cancelled = false;
-    if (!probe_remote(d, *control, probe, cancelled, err_out)) {
+
+    uint64_t resume_offset = 0;
+    if (!d.is_stream) {
+        for (const auto& seg : d.segments) resume_offset += seg.downloaded;
+        resume_offset = std::max(resume_offset, d.downloaded_size);
+    }
+
+    if (!probe_remote(d, *control, probe, cancelled, err_out, resume_offset)) {
         if (cancelled) return true;
         return false;
     }
@@ -954,7 +1035,9 @@ bool DownloadEngine::run_download(const std::string& id,
         }
     }
 
+    bool restarting = false;
     if (should_reset_resume(d, probe)) {
+        restarting = resume_offset > 0 && !d.is_stream;
         d.downloaded_size = 0;
         d.progress = 0.0;
         d.total_size = probe.total_size;
@@ -974,6 +1057,8 @@ bool DownloadEngine::run_download(const std::string& id,
             sum += seg.downloaded;
         }
         d.downloaded_size = sum;
+        d.total_size = probe.total_size;
+        d.resumable = true;
     }
 
     d.mime_type = probe.mime_type;
@@ -983,10 +1068,22 @@ bool DownloadEngine::run_download(const std::string& id,
 
     std::wstring tmp_path = win32::join_path(dest_dir, utf8_to_wide(d.filename + ".syntax_tmp"));
     bool resume_exists = win32::file_exists(tmp_path);
+    bool partial_missing = false;
     if (d.downloaded_size > 0 && !resume_exists) {
+        partial_missing = true;
         d.downloaded_size = 0;
         d.progress = 0.0;
         for (auto& s : d.segments) s.downloaded = 0;
+    } else if (d.downloaded_size > 0) {
+        // A truncated partial file cannot back the recorded offsets; writing at
+        // them would leave a zero-filled hole in the finished file.
+        uint64_t file_bytes = 0;
+        if (win32::get_file_size(tmp_path, file_bytes) && file_bytes < d.downloaded_size) {
+            partial_missing = true;
+            d.downloaded_size = 0;
+            d.progress = 0.0;
+            for (auto& s : d.segments) s.downloaded = 0;
+        }
     }
 
     mutate_download(id, [&](Download& cur) {
@@ -1000,7 +1097,8 @@ bool DownloadEngine::run_download(const std::string& id,
         cur.mime_type = d.mime_type;
         cur.etag = d.etag;
         cur.last_modified = d.last_modified;
-        cur.stage = "Starting transfer";
+        cur.stage = restarting ? "Server cannot resume - restarting from 0%"
+                  : (partial_missing ? "Partial file missing - restarting" : "Starting transfer");
     }, true);
 
     auto file = std::make_shared<win32::Win32File>();
@@ -1477,7 +1575,8 @@ bool DownloadEngine::run_download(const std::string& id,
     if (ctrl == kControlCancel) {
         file->close();
         rate_limiter_.reset();
-        win32::remove_file(tmp_path);
+        // Keep the partial file: cancelled downloads stay resumable (resume_download
+        // accepts "cancelled"), and only an explicit delete removes the bytes.
         auto cancelled_snap = mutate_download(id, [](Download& cur) {
             cur.status = "cancelled";
             cur.stage = "Cancelled";
@@ -1670,7 +1769,24 @@ bool DownloadEngine::cancel_download(const std::string& id, Download* updated_ou
 
 void DownloadEngine::remove_download_partials(const Download& d) {
     std::wstring dir = utf8_to_wide(d.save_dir);
-    win32::remove_file(win32::join_path(dir, utf8_to_wide(d.filename + ".syntax_tmp")));
+    // Another unfinished record may target the same temporary file. Removing
+    // it here would erase bytes that record still needs for a resume.
+    bool shared = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        for (const auto& other : downloads_) {
+            if (other.id == d.id) continue;
+            if (other.status != "complete" &&
+                iequals_ascii(other.save_dir, d.save_dir) &&
+                iequals_ascii(other.filename, d.filename)) {
+                shared = true;
+                break;
+            }
+        }
+    }
+    if (!shared) {
+        win32::remove_file(win32::join_path(dir, utf8_to_wide(d.filename + ".syntax_tmp")));
+    }
     if (d.is_stream) {
         remove_media_partials(dir, d.id);
     }

@@ -484,7 +484,7 @@
 
   /* ---------- App Offline Notification Popup ---------- */
 
-  function showAppNotRunningPopup(message) {
+  function showAppNotRunningPopup(message, title = 'Syntax Downloader App Not Running') {
     const existing = document.getElementById('sdlAppOfflinePopup');
     if (existing) existing.remove();
 
@@ -498,7 +498,7 @@
         </svg>
       </div>
       <div class="sdl-app-offline-body">
-        <p class="sdl-app-offline-title">Syntax Downloader App Not Running</p>
+        <p class="sdl-app-offline-title">${title}</p>
         <p class="sdl-app-offline-subtitle">Launch the Windows desktop app to enable 32x acceleration</p>
       </div>
       <button class="sdl-app-offline-close" title="Close">&times;</button>
@@ -542,7 +542,14 @@
           return;
         }
         if (!res || !res.ok) {
-          showAppNotRunningPopup(res?.error || 'Could not add this download to Syntax Downloader.');
+          if (res?.offline) {
+            showAppNotRunningPopup(res.error || 'Could not reach Syntax Downloader.');
+          } else {
+            showAppNotRunningPopup(
+              res?.error || 'The desktop app rejected this download.',
+              'Download Failed'
+            );
+          }
         }
       }
     );

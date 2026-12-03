@@ -4,13 +4,22 @@ Unicode True
 !include "LogicLib.nsh"
 
 !define APP_NAME "Syntax Downloader"
-!define APP_VERSION "2.0.0"
+!define APP_VERSION "2.0.1"
 !define APP_PUBLISHER "Syntax Downloader"
 !define APP_EXE "syntax-downloader.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyntaxDownloader"
 !define NATIVE_HOST_NAME "com.syntax.downloader"
 !define EXT_ID_PINNED "nnpckdcdceigkdffaamlckhaelgllooo"
 !define EXT_ID_LEGACY "bipnlkimdcbalpjhfdohfkglafnikjla"
+!define EXT_ID_STABLE "amepbmlihicokjagofjdnhgmldhoholn"
+!define EXT_ID_UNPACKED "hbfbmfebinjmbjmolhfoopjmmeejdblp"
+
+Var IsUpdate
+Var WelcomeTitle
+Var WelcomeText
+Var DirPageText
+Var FinishTitle
+Var FinishText
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "Syntax-Downloader-Setup-${APP_VERSION}.exe"
@@ -27,16 +36,73 @@ ShowUnInstDetails show
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
 
+!define MUI_WELCOMEPAGE_TITLE "$WelcomeTitle"
+!define MUI_WELCOMEPAGE_TEXT "$WelcomeText"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$DirPageText"
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW DirectoryPageShow
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW InstFilesPageShow
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "$FinishTitle"
+!define MUI_FINISHPAGE_TEXT "$FinishText"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+    StrCpy $IsUpdate 0
+    StrCpy $WelcomeTitle "Welcome to ${APP_NAME} Setup"
+    StrCpy $WelcomeText "This wizard will install ${APP_NAME} ${APP_VERSION} on your computer.$\r$\n$\r$\nClick Next to continue."
+    StrCpy $DirPageText "Setup will install ${APP_NAME} in the folder below."
+    StrCpy $FinishTitle "Completing ${APP_NAME} Setup"
+    StrCpy $FinishText "Setup has finished installing ${APP_NAME} on your computer."
+
+    StrCpy $0 ""
+    StrCpy $1 ""
+    ReadRegStr $0 HKCU "Software\Syntax Downloader" "InstallDir"
+    ${If} $0 == ""
+        ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+    ${EndIf}
+    ${If} $0 != ""
+    ${AndIf} ${FileExists} "$0\${APP_EXE}"
+        StrCpy $IsUpdate 1
+        StrCpy $INSTDIR $0
+    ${Else}
+        ReadRegStr $1 HKCU "${UNINSTALL_KEY}" "DisplayVersion"
+        ${If} $1 != ""
+            StrCpy $IsUpdate 1
+        ${EndIf}
+    ${EndIf}
+
+    ${If} $IsUpdate == 1
+        StrCpy $WelcomeTitle "${APP_NAME} Update"
+        StrCpy $WelcomeText "This wizard will update ${APP_NAME} to version ${APP_VERSION} on your computer.$\r$\n$\r$\nClick Next to continue."
+        StrCpy $DirPageText "${APP_NAME} is already installed. Setup will update it in the folder below."
+        StrCpy $FinishTitle "Completing ${APP_NAME} Update"
+        StrCpy $FinishText "Setup has finished updating ${APP_NAME} to version ${APP_VERSION}."
+    ${EndIf}
+FunctionEnd
+
+Function DirectoryPageShow
+    ${If} $IsUpdate == 1
+        !insertmacro MUI_HEADER_TEXT "Updating ${APP_NAME}" "Setup will update ${APP_NAME} in the folder below."
+        GetDlgItem $0 $HWNDPARENT 1
+        SendMessage $0 0x000C 0 "STR:Update"
+    ${EndIf}
+FunctionEnd
+
+Function InstFilesPageShow
+    ${If} $IsUpdate == 1
+        !insertmacro MUI_HEADER_TEXT "Updating ${APP_NAME}" "Please wait while ${APP_NAME} is being updated."
+        GetDlgItem $0 $HWNDPARENT 1
+        SendMessage $0 0x000C 0 "STR:Update"
+    ${EndIf}
+FunctionEnd
 
 ; Escapes single backslashes '\' as '\\' for JSON strings. Input: $0, Output: $0
 Function EscapeJsonPath
@@ -113,7 +179,9 @@ Section "${APP_NAME} (Required)" SecCore
             FileWrite $R0 '  "type": "stdio",$\r$\n'
             FileWrite $R0 '  "allowed_origins": [$\r$\n'
             FileWrite $R0 '    "chrome-extension://${EXT_ID_PINNED}/",$\r$\n'
-            FileWrite $R0 '    "chrome-extension://${EXT_ID_LEGACY}/"$\r$\n'
+            FileWrite $R0 '    "chrome-extension://${EXT_ID_LEGACY}/",$\r$\n'
+            FileWrite $R0 '    "chrome-extension://${EXT_ID_STABLE}/",$\r$\n'
+            FileWrite $R0 '    "chrome-extension://${EXT_ID_UNPACKED}/"$\r$\n'
             FileWrite $R0 '  ]$\r$\n'
             FileWrite $R0 "}$\r$\n"
             FileClose $R0

@@ -2011,7 +2011,7 @@ void CAboutDialog::OnInitDialog() {
     }
     HWND title = CreateLabel(L"Syntax Downloader", 80, 18, 300, 22);
     ::SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(bold_font_), TRUE);
-    CreateLabel(L"Version 2.0.0", 80, 40, 300, 18);
+    CreateLabel(L"Version " + utf8_to_wide(engine::kAppVersion), 80, 40, 300, 18);
     CreateLabel(
         L"A native Windows download manager with parallel segmented transfers, "
         L"global speed limiting, scheduled downloads, SHA-256 verification, and browser extension bridge.",

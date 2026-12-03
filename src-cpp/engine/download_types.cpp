@@ -245,25 +245,31 @@ std::vector<Segment> allocate_segments(uint64_t total_size, size_t max_segments)
 }
 
 bool should_reset_resume(const Download& download, const ProbeInfo& probe) {
-    bool had_partial = download.downloaded_size > 0;
-    if (!had_partial) {
-        for (const auto& s : download.segments) {
-            if (s.downloaded > 0) {
-                had_partial = true;
-                break;
-            }
-        }
+    uint64_t segment_bytes = 0;
+    for (const auto& s : download.segments) segment_bytes += s.downloaded;
+    const uint64_t partial_bytes = std::max(download.downloaded_size, segment_bytes);
+    const bool had_partial = partial_bytes > 0;
+    if (!had_partial) return true;
+    if (download.segments.empty()) return true;
+
+    // The resume probe requested a byte range starting at the exact offset we
+    // already have on disk. If the server honours it, we can safely continue
+    // even when an earlier probe misreported range support.
+    if (!probe.supports_ranges) return true;
+    if (probe.total_size == 0 || probe.total_size < partial_bytes) return true;
+    if (download.total_size != 0 && download.total_size != probe.total_size) return true;
+
+    for (const auto& s : download.segments) {
+        if (s.end < s.start) return true;
+        if (s.end >= probe.total_size) return true;
+        if (s.downloaded > (s.end - s.start + 1)) return true;
     }
+
     bool remote_changed =
         (!download.etag.empty() && !probe.etag.empty() && download.etag != probe.etag) ||
         (!download.last_modified.empty() && !probe.last_modified.empty() && download.last_modified != probe.last_modified);
 
-    return download.segments.empty() ||
-           download.resumable != probe.supports_ranges ||
-           download.total_size != probe.total_size ||
-           (!probe.supports_ranges && had_partial) ||
-           (probe.total_size == 0 && had_partial) ||
-           remote_changed;
+    return remote_changed;
 }
 
 std::optional<ContentRange> parse_content_range(const std::string& raw) {
@@ -357,7 +363,8 @@ bool probe_download_metadata(
     const std::optional<std::string>& etag,
     const std::optional<std::string>& last_modified,
     ProbeInfo& out,
-    std::string& err) {
+    std::string& err,
+    uint64_t expected_start) {
     out = ProbeInfo{};
     if (content_type) {
         size_t semi = content_type->find(';');
@@ -373,6 +380,9 @@ bool probe_download_metadata(
         if (content_range) {
             if (auto cr = parse_content_range(*content_range); cr && cr->total) {
                 out.total_size = *cr->total;
+                // 416 on an offset probe means the offset is at (or past) the
+                // end of the file, so the range mechanism is clearly working.
+                out.supports_ranges = expected_start > 0;
             }
         }
         return true;
@@ -380,11 +390,14 @@ bool probe_download_metadata(
     if (status_code == 206) {
         if (content_range) {
             if (auto cr = parse_content_range(*content_range); cr && cr->total && *cr->total > 0) {
-                out.supports_ranges = (cr->start == 0 && cr->end < *cr->total);
                 out.total_size = *cr->total;
+                out.supports_ranges = (cr->start == expected_start && cr->end < *cr->total);
                 return true;
             }
         }
+        // A 206 without a usable Content-Range cannot be trusted for offsets.
+        out.supports_ranges = false;
+        out.total_size = 0;
         return true;
     }
     if (status_code < 200 || status_code >= 300) {

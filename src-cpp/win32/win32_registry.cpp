@@ -86,6 +86,11 @@ bool register_native_messaging_hosts(const std::wstring& exe_path, const std::ws
     origins.push_back("chrome-extension://fclinadjfodfgiebcojfbmpnghhpopog/");
     origins.push_back("chrome-extension://logpiblkdgjnalfgcdoifonflilcaldi/");
     origins.push_back("chrome-extension://cojodoieakkaigljdgmehhdlbncacbmc/");
+    // Stable ID for unpacked loads of extension/manifest.json (manifest "key").
+    origins.push_back("chrome-extension://amepbmlihicokjagofjdnhgmldhoholn/");
+    // Path-derived ID of the unpacked copy used on this machine, kept so the
+    // extension keeps working before it is reloaded with the stable key.
+    origins.push_back("chrome-extension://hbfbmfebinjmbjmolhfoopjmmeejdblp/");
     manifest.set("allowed_origins", std::move(origins));
 
     std::string body = manifest.dump(2);

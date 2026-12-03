@@ -23,8 +23,8 @@ constexpr int kMaxRetryDelayMs = 30000;
 constexpr int kDownloadConnectTimeoutMs = 8000;
 constexpr int kDownloadReadTimeoutMs = 20000;
 constexpr int kProgressEventIntervalMs = 250;
-constexpr int kProgressPersistIntervalMs = 2000;
-constexpr const char* kAppVersion = "2.0.0";
+constexpr int kProgressPersistIntervalMs = 500;
+constexpr const char* kAppVersion = "2.0.1";
 
 struct Segment {
     size_t index = 0;
@@ -141,7 +141,8 @@ bool probe_download_metadata(
     const std::optional<std::string>& etag,
     const std::optional<std::string>& last_modified,
     ProbeInfo& out,
-    std::string& err);
+    std::string& err,
+    uint64_t expected_start = 0);
 
 int retry_delay_ms(size_t attempt);
 std::optional<int> retry_after_delay_ms(const std::optional<std::string>& value);

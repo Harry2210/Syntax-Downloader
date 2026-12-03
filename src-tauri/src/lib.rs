@@ -30,7 +30,7 @@ const MAX_EXTENSION_REQUEST_BYTES: u64 = 1024 * 1024;
 const MAX_SEGMENT_ATTEMPTS: usize = 5;
 const MAX_PROBE_ATTEMPTS: usize = 3;
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
-const PROGRESS_PERSIST_INTERVAL: Duration = Duration::from_secs(2);
+const PROGRESS_PERSIST_INTERVAL: Duration = Duration::from_millis(500);
 const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(250);
@@ -829,22 +829,39 @@ struct ProbeInfo {
 /// continued at all, and a changed validator means the bytes on disk may no
 /// longer belong to the current remote object.
 fn should_reset_resume(download: &Download, probe: &ProbeInfo) -> bool {
-    let had_partial = download.downloaded_size > 0
-        || download
-            .segments
-            .iter()
-            .any(|segment| segment.downloaded > 0);
+    let segment_bytes: u64 = download
+        .segments
+        .iter()
+        .map(|segment| segment.downloaded)
+        .sum();
+    let partial_bytes = download.downloaded_size.max(segment_bytes);
+    let had_partial = partial_bytes > 0;
     let remote_changed =
         (!download.etag.is_empty() && !probe.etag.is_empty() && download.etag != probe.etag)
             || (!download.last_modified.is_empty()
                 && !probe.last_modified.is_empty()
                 && download.last_modified != probe.last_modified);
-    download.segments.is_empty()
-        || download.resumable != probe.supports_ranges
-        || download.total_size != probe.total_size
-        || (!probe.supports_ranges && had_partial)
-        || (probe.total_size == 0 && had_partial)
-        || remote_changed
+    if !had_partial || download.segments.is_empty() {
+        return true;
+    }
+    // The probe asked for the exact byte we already have. Honour a successful
+    // partial response even if an earlier probe misreported range support.
+    if !probe.supports_ranges || probe.total_size == 0 || probe.total_size < partial_bytes {
+        return true;
+    }
+    if download.total_size != 0 && download.total_size != probe.total_size {
+        return true;
+    }
+    for segment in &download.segments {
+        let length = segment.end.saturating_sub(segment.start).saturating_add(1);
+        if segment.end < segment.start
+            || segment.end >= probe.total_size
+            || segment.downloaded > length
+        {
+            return true;
+        }
+    }
+    remote_changed
 }
 
 /// Parses RFC 7233 Content-Range values in both `bytes 0-0/123` and
@@ -948,6 +965,7 @@ fn probe_download_metadata(
     content_type: Option<&str>,
     etag: Option<&str>,
     last_modified: Option<&str>,
+    expected_start: u64,
 ) -> Result<ProbeInfo, String> {
     let mime_type = content_type
         .and_then(|value| value.split(';').next())
@@ -969,18 +987,23 @@ fn probe_download_metadata(
             .and_then(parse_content_range)
             .and_then(|(_, _, total)| total)
             .unwrap_or(0);
+        // A 416 for a probe that started at our resume offset proves the
+        // server understands ranges; the offset is simply at the end.
+        info.supports_ranges = expected_start > 0;
         return Ok(info);
     }
     if status == reqwest::StatusCode::PARTIAL_CONTENT {
         if let Some((start, end, total)) = content_range.and_then(parse_content_range)
             && let Some(total) = total.filter(|total| *total > 0)
         {
-            info.supports_ranges = start == 0 && end < total;
+            info.supports_ranges = start == expected_start && end < total;
             info.total_size = total;
             return Ok(info);
         }
         // A broken Content-Range header means the server cannot be trusted
         // with parallel ranges. Retry as a normal single-connection download.
+        info.supports_ranges = false;
+        info.total_size = 0;
         return Ok(info);
     }
     if !status.is_success() {
@@ -1661,16 +1684,9 @@ fn start_download(app: AppHandle, backend: Backend, id: String) -> Result<(), St
     if matches!(download.status.as_str(), "complete" | "cancelled") {
         return Ok(());
     }
-    if !download.resumable && download.downloaded_size > 0 {
-        backend.update_download(&id, |current| {
-            current.downloaded_size = 0;
-            current.progress = 0.0;
-            current
-                .segments
-                .iter_mut()
-                .for_each(|segment| segment.downloaded = 0);
-        })?;
-    }
+    // Never discard partial progress here: run_download re-probes the server
+    // from the exact resume offset and only resets when the bytes genuinely
+    // cannot be reused (changed file, no range support).
     let _start_guard = backend
         .0
         .start_lock
@@ -1953,14 +1969,20 @@ fn probe_remote(
     client: &Client,
     download: &Download,
     control: &AtomicU8,
+    range_start: u64,
 ) -> Result<Option<ProbeInfo>, String> {
+    let range_value = if range_start > 0 {
+        format!("bytes={range_start}-{range_start}")
+    } else {
+        "bytes=0-0".to_string()
+    };
     let mut last_error = None;
     for attempt in 0..MAX_PROBE_ATTEMPTS {
         if control.load(Ordering::SeqCst) != RUNNING {
             return Ok(None);
         }
         let request = apply_download_headers(
-            client.get(&download.url).header(RANGE, "bytes=0-0"),
+            client.get(&download.url).header(RANGE, range_value.clone()),
             download,
         );
         match tauri::async_runtime::block_on(async move { request.send().await }) {
@@ -2009,6 +2031,7 @@ fn probe_remote(
                     content_type,
                     etag,
                     last_modified,
+                    range_start,
                 )?));
             }
             Err(error)
@@ -2117,7 +2140,16 @@ fn run_download(
         .build()
         .map_err(|error| error.to_string())?;
 
-    let Some(probe) = probe_remote(&client, &download, control)? else {
+    let resume_offset = {
+        let segment_bytes: u64 = download
+            .segments
+            .iter()
+            .map(|segment| segment.downloaded)
+            .sum();
+        download.downloaded_size.max(segment_bytes)
+    };
+
+    let Some(probe) = probe_remote(&client, &download, control, resume_offset)? else {
         return Ok(());
     };
 
@@ -2136,6 +2168,7 @@ fn run_download(
     // A resume is only safe when the partial file, the segment counters and
     // the remote file all describe the same bytes.
     let reset_resume = should_reset_resume(&download, &probe);
+    let restarting = reset_resume && resume_offset > 0;
     if reset_resume {
         download.downloaded_size = 0;
         download.progress = 0.0;
@@ -2160,6 +2193,8 @@ fn run_download(
             .iter()
             .map(|segment| segment.downloaded)
             .sum();
+        download.total_size = probe.total_size;
+        download.resumable = true;
     }
     download.mime_type = probe.mime_type.clone();
     download.etag = probe.etag.clone();
@@ -2168,7 +2203,23 @@ fn run_download(
 
     let file_path = destination.join(format!("{}.syntax_tmp", download.filename));
     let resume_file_exists = file_path.exists();
+    let mut partial_missing = false;
     if download.downloaded_size > 0 && !resume_file_exists {
+        partial_missing = true;
+        download.downloaded_size = 0;
+        download.progress = 0.0;
+        download
+            .segments
+            .iter_mut()
+            .for_each(|segment| segment.downloaded = 0);
+    } else if download.downloaded_size > 0
+        && fs::metadata(&file_path)
+            .map(|meta| meta.len() < download.downloaded_size)
+            .unwrap_or(false)
+    {
+        // A truncated partial file cannot back the recorded offsets; writing at
+        // them would leave a zero-filled hole in the finished file.
+        partial_missing = true;
         download.downloaded_size = 0;
         download.progress = 0.0;
         download
@@ -2188,7 +2239,13 @@ fn run_download(
         current.mime_type = download.mime_type.clone();
         current.etag = download.etag.clone();
         current.last_modified = download.last_modified.clone();
-        current.stage = "Starting transfer".to_string();
+        current.stage = if restarting {
+            "Server cannot resume - restarting from 0%".to_string()
+        } else if partial_missing {
+            "Partial file missing - restarting".to_string()
+        } else {
+            "Starting transfer".to_string()
+        };
     })?;
 
     let open_result = if download.downloaded_size > 0 && resume_file_exists {
@@ -2587,7 +2644,8 @@ fn run_download(
         }
         CANCEL_REQUESTED => {
             backend.0.rate_limiter.reset();
-            let _ = fs::remove_file(&file_path);
+            // Keep the partial file: cancelled downloads stay resumable, and
+            // only an explicit delete removes the bytes.
             let canceled = backend
                 .update_download(id, |current| {
                     current.status = "cancelled".to_string();
@@ -2813,7 +2871,7 @@ fn create_download(
                 .map(percent_decode)
         })
         .unwrap_or_else(|| "download".to_string());
-    let name = sanitize_filename(&name);
+    let mut name = sanitize_filename(&name);
 
     let settings = backend
         .0
@@ -2871,6 +2929,66 @@ fn create_download(
         .transpose()?;
     let start_immediate = options.get("startImmediate").and_then(Value::as_bool) != Some(false);
     let expected_sha256 = normalize_sha256(options.get("sha256").and_then(Value::as_str))?;
+
+    // Starting a second transfer for the same destination would reopen the same
+    // .syntax_tmp file in truncate mode and destroy the partial bytes. Reuse
+    // the existing record so the download continues instead of restarting.
+    let overwrite = options
+        .get("onDuplicate")
+        .and_then(Value::as_str)
+        .is_some_and(|value| value.eq_ignore_ascii_case("overwrite"));
+    if !overwrite {
+        let existing = backend
+            .0
+            .downloads
+            .lock()
+            .map_err(|_| "Downloads lock was poisoned".to_string())?
+            .iter()
+            .find(|download| {
+                download.url == url
+                    && download.save_dir.eq_ignore_ascii_case(&save_dir)
+                    && download.filename.eq_ignore_ascii_case(&name)
+                    && download.status != "complete"
+            })
+            .cloned();
+        if let Some(existing) = existing {
+            if start_immediate && existing.status != "downloading" {
+                let _ = resume_download_for_app(&app, backend, &existing.id);
+            }
+            return backend.get_download(&existing.id);
+        }
+    }
+
+    // A different URL with the same destination name would reuse the same
+    // temporary file and overwrite the other download's bytes. Pick a free
+    // name instead of silently clobbering it.
+    {
+        let downloads = backend
+            .0
+            .downloads
+            .lock()
+            .map_err(|_| "Downloads lock was poisoned".to_string())?;
+        let in_use = |candidate: &str| {
+            downloads.iter().any(|other| {
+                other.status != "complete"
+                    && other.save_dir.eq_ignore_ascii_case(&save_dir)
+                    && other.filename.eq_ignore_ascii_case(candidate)
+            })
+        };
+        if in_use(&name) {
+            let (base, ext) = match name.rfind('.') {
+                Some(dot) if dot > 0 => (name[..dot].to_string(), name[dot..].to_string()),
+                _ => (name.clone(), String::new()),
+            };
+            for n in 2..1000 {
+                let candidate = format!("{base} ({n}){ext}");
+                if !in_use(&candidate) {
+                    name = candidate;
+                    break;
+                }
+            }
+        }
+    }
 
     let (status, stage) = if schedule_time.is_some() {
         ("scheduled", "Scheduled")
@@ -3103,7 +3221,10 @@ fn resume_download_for_app(
     id: &str,
 ) -> Result<Download, String> {
     let current = backend.get_download(id)?;
-    if !matches!(current.status.as_str(), "paused" | "error" | "queued") {
+    if !matches!(
+        current.status.as_str(),
+        "paused" | "error" | "queued" | "cancelled"
+    ) {
         return Ok(current);
     }
     clear_schedule(backend, id);
@@ -3167,10 +3288,26 @@ fn cancel_download_for_app(
     Ok(download)
 }
 
-fn remove_download_partials(existing: &Download) {
+fn remove_download_partials(backend: &Backend, existing: &Download) {
     let directory = Path::new(&existing.save_dir);
     let temporary_path = directory.join(format!("{}.syntax_tmp", existing.filename));
-    if temporary_path.exists()
+    // Another unfinished record may target the same temporary file. Removing
+    // it here would erase bytes that record still needs for a resume.
+    let shared = backend
+        .0
+        .downloads
+        .lock()
+        .map(|downloads| {
+            downloads.iter().any(|other| {
+                other.id != existing.id
+                    && other.status != "complete"
+                    && other.save_dir.eq_ignore_ascii_case(&existing.save_dir)
+                    && other.filename.eq_ignore_ascii_case(&existing.filename)
+            })
+        })
+        .unwrap_or(false);
+    if !shared
+        && temporary_path.exists()
         && let Err(error) = fs::remove_file(&temporary_path)
     {
         eprintln!("Could not remove partial download: {error}");
@@ -3219,10 +3356,10 @@ fn delete_download(backend: State<'_, Backend>, id: String) -> Result<(), String
             if let Err(error) = background.stop_task(&id, CANCEL_REQUESTED) {
                 eprintln!("Could not stop deleted download: {error}");
             }
-            remove_download_partials(&existing);
+            remove_download_partials(&background, &existing);
         });
     } else {
-        remove_download_partials(&existing);
+        remove_download_partials(backend.inner(), &existing);
     }
     Ok(())
 }
@@ -3867,11 +4004,23 @@ fn bridge_download_options(payload: &Value, max_segments: Option<u64>) -> Value 
     })
 }
 
+fn is_chromium_extension_origin(origin: &str) -> bool {
+    for prefix in ["chrome-extension://", "extension://"] {
+        if let Some(id) = origin.strip_prefix(prefix) {
+            return id.len() == 32
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() && (b'a'..=b'p').contains(&byte));
+        }
+    }
+    false
+}
+
 fn valid_extension_request(host: &str, origin: &str, method: &str, content_type: &str) -> bool {
     if host != EXTENSION_BRIDGE_ADDRESS {
         return false;
     }
-    if origin == EXTENSION_ORIGIN {
+    if origin == EXTENSION_ORIGIN || is_chromium_extension_origin(origin) {
         return true;
     }
     if !origin.is_empty() {
@@ -3904,7 +4053,7 @@ fn extension_api_request(
         );
     }
     if request.method == "OPTIONS" {
-        if request.origin != EXTENSION_ORIGIN {
+        if request.origin != EXTENSION_ORIGIN && !is_chromium_extension_origin(&request.origin) {
             return write_extension_response(
                 stream,
                 403,
@@ -3912,12 +4061,12 @@ fn extension_api_request(
                 None,
             );
         }
-        return write_extension_response(stream, 200, json!({}), Some(EXTENSION_ORIGIN));
+        return write_extension_response(stream, 200, json!({}), Some(request.origin.as_str()));
     }
     let cors_origin = if request.origin.is_empty() {
-        Some("*")
+        Some("*".to_string())
     } else {
-        Some(EXTENSION_ORIGIN)
+        Some(request.origin.clone())
     };
 
     let backend = app.state::<Backend>();
@@ -4050,8 +4199,12 @@ fn extension_api_request(
     })();
 
     match result {
-        Ok((status, payload)) => write_extension_response(stream, status, payload, cors_origin),
-        Err(error) => write_extension_response(stream, 400, json!({"error": error}), cors_origin),
+        Ok((status, payload)) => {
+            write_extension_response(stream, status, payload, cors_origin.as_deref())
+        }
+        Err(error) => {
+            write_extension_response(stream, 400, json!({"error": error}), cors_origin.as_deref())
+        }
     }
 }
 
@@ -4557,6 +4710,7 @@ mod tests {
             None,
             None,
             None,
+            0,
         )
         .unwrap();
         assert!(!malformed.supports_ranges);
@@ -4570,6 +4724,7 @@ mod tests {
             Some("application/zip; charset=binary"),
             Some("\"abc\""),
             Some("Wed, 21 Oct 2015 07:28:00 GMT"),
+            0,
         )
         .unwrap();
         assert!(ranged.supports_ranges);
@@ -4585,6 +4740,7 @@ mod tests {
             None,
             None,
             None,
+            0,
         )
         .unwrap();
         assert!(!plain.supports_ranges);
@@ -4811,6 +4967,26 @@ mod tests {
             "",
             "POST",
             "application/json"
+        ));
+        // Unpacked or web-store builds can have a different extension ID; any
+        // valid Chromium extension origin must be accepted.
+        assert!(valid_extension_request(
+            "127.0.0.1:36855",
+            "chrome-extension://nnpckdcdceigkdffaamlckhaelgllooo",
+            "POST",
+            "application/json"
+        ));
+        assert!(valid_extension_request(
+            "127.0.0.1:36855",
+            "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+            "GET",
+            ""
+        ));
+        assert!(!valid_extension_request(
+            "127.0.0.1:36855",
+            "chrome-extension://not-a-valid-extension-id",
+            "GET",
+            ""
         ));
         assert!(!valid_extension_request(
             "0.0.0.0:36855",

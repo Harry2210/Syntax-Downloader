@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Syntax Downloader",
-  "version": "2.1.0",
+  "version": "2.1.2",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0povkrqNRsYD8yG2oK4Oz57MPIDFvMkTgAu9/wmlP4HA/kI4oxo8042yAvDF/CBwOy6FqIoj6kMuuaobgPc/47PGOpb4nE2GdHT+ALQmaudA7903MYqBmAtjEXK/IT3jijer3si6MscAqNjTiVCjPF0PifXd01RMKumfEzDhRz8zbY9aH7mw5quaWfC6Tv6/fuFNUkUbADbs7aJTwWNG0bJ9+Im4dJ//K3tO/AStBPqwxRilflCJ8UMKl2dQucLa2MkGLVCD4ekv5Kth3EHxjH4ebZOj9RTW7tmh7k3arIihENiDnSKfdJu51wPmPDhxfg4wFRx1LE5WKIUXWnIctQIDAQAB",
   "description": "Syntax Downloader Browser Extension - Catch, sniff HLS/DASH streams, and accelerate downloads via native C++ engine",
   "permissions": [
     "downloads",

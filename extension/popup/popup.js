@@ -34,6 +34,8 @@ const setExcludedDomains = document.getElementById('setExcludedDomains');
 const setCatchTypes = document.getElementById('setCatchTypes');
 
 let statusTimer = null;
+let statusRefreshing = false;
+let statusMisses = 0;
 let pageFiles = [];
 let selectedUrls = new Set();
 let activePickerCategory = 'all';
@@ -137,19 +139,40 @@ function setConnected(connected, activeDownloads = 0, totalSpeed = 0, version = 
 }
 
 async function refreshStatus() {
-  const [statusResponse, downloadsResponse] = await Promise.all([
-    sendMessage('GET_STATUS'),
-    sendMessage('GET_DOWNLOADS')
-  ]);
-  const status = statusResponse.status || {};
-  setConnected(
-    !!statusResponse.connected,
-    Number(status.activeDownloads) || 0,
-    Number(statusResponse.totalSpeed ?? status.totalSpeed) || 0,
-    statusResponse.version || status.version || ''
-  );
-  cachedDownloads = Array.isArray(downloadsResponse.downloads) ? downloadsResponse.downloads : [];
-  renderDownloads(cachedDownloads);
+  if (statusRefreshing) return;
+  statusRefreshing = true;
+  try {
+    const [statusResponse, downloadsResponse] = await Promise.all([
+      sendMessage('GET_STATUS'),
+      sendMessage('GET_DOWNLOADS')
+    ]);
+    const status = statusResponse.status || {};
+    if (typeof statusResponse.connected === 'boolean') {
+      statusMisses = 0;
+      setConnected(
+        statusResponse.connected,
+        Number(status.activeDownloads) || 0,
+        Number(statusResponse.totalSpeed ?? status.totalSpeed) || 0,
+        statusResponse.version || status.version || ''
+      );
+    } else {
+      // No answer from the background worker yet. Never claim the desktop app
+      // is offline when the extension itself has not replied.
+      statusMisses += 1;
+      if (statusMisses >= 2) {
+        statusText.textContent = 'Extension starting...';
+        headerSubtitle.textContent = 'Reconnecting to the extension worker';
+      }
+    }
+    // `null` means the app could not be reached on this probe; keep showing
+    // the last known list instead of flashing an empty one.
+    if (Array.isArray(downloadsResponse.downloads)) {
+      cachedDownloads = downloadsResponse.downloads;
+      renderDownloads(cachedDownloads);
+    }
+  } finally {
+    statusRefreshing = false;
+  }
 }
 
 function isHostExcluded(host, list) {

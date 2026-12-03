@@ -26,12 +26,22 @@ const PROFILE_SEGMENTS = { normal: 8, high: 16, turbo: 32 };
 const HEARTBEAT_ALARM = 'syntax-downloader-heartbeat';
 const RECENT_SEND_WINDOW_MS = 3000;
 const INTERCEPT_ID_TTL_MS = 60000;
+const APP_PING_TIMEOUT_MS = 4000;
+const APP_LAUNCH_PING_TIMEOUT_MS = 1000;
+const APP_PING_ATTEMPTS = 2;
+const APP_RETRY_DELAY_MS = 350;
+const OFFLINE_NOTICE_COOLDOWN_MS = 30000;
+const NATIVE_HOST_RETRY_MS = 5000;
 
 let appConnected = false;
 let activeDownloadCount = 0;
 let totalDownloadSpeed = 0;
 let appVersion = '';
 let launchPromise = null;
+let lastSuccessfulPingAt = 0;
+let lastOfflineNoticeAt = 0;
+let nativeHostUnavailableUntil = 0;
+let appLastError = '';
 
 const interceptedIds = new Map();
 const recentSends = new Map();
@@ -74,22 +84,27 @@ async function saveSettings(settings) {
 
 /* ---------- App Reachability & Connection ---------- */
 
-async function pingApp() {
+async function pingApp(timeoutMs = APP_PING_TIMEOUT_MS) {
   try {
     const res = await fetch(`${activeAppBase}/api/status`, {
-      signal: AbortSignal.timeout(1500)
+      cache: 'no-store',
+      signal: AbortSignal.timeout(timeoutMs)
     });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
       activeAppBase = 'http://127.0.0.1:36855';
       appConnected = true;
+      appLastError = '';
+      lastSuccessfulPingAt = Date.now();
       activeDownloadCount = Number(data.activeDownloads) || 0;
       totalDownloadSpeed = Number(data.totalSpeed) || 0;
       appVersion = typeof data.version === 'string' ? data.version : '';
       updateBadge();
       return data;
     }
-  } catch {
+    appLastError = `HTTP ${res.status}`;
+  } catch (error) {
+    appLastError = error?.name === 'TimeoutError' ? 'The app did not respond in time.' : (error?.message || '');
     // App is not reachable.
   }
   appConnected = false;
@@ -100,47 +115,68 @@ async function pingApp() {
   return null;
 }
 
-async function ensureAppConnected() {
-  if (await pingApp()) return true;
+async function pingAppWithRetries(timeoutMs = APP_PING_TIMEOUT_MS) {
+  for (let attempt = 0; attempt < APP_PING_ATTEMPTS; attempt++) {
+    const status = await pingApp(timeoutMs);
+    if (status) return status;
+    if (attempt + 1 < APP_PING_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, APP_RETRY_DELAY_MS));
+    }
+  }
+  return null;
+}
 
-  if (!launchPromise) {
-    launchPromise = new Promise((resolve) => {
-      try {
-        chrome.runtime.sendNativeMessage(
-          'com.syntax.downloader',
-          { command: 'launch' },
-          (response) => {
-            const error = chrome.runtime.lastError;
-            if (error) {
-              console.error('Could not launch Syntax Downloader:', error.message);
-              resolve(false);
-              return;
-            }
-            if (!response?.ok) {
-              console.error(
-                'Could not launch Syntax Downloader:',
-                response?.error || 'Native host failed'
-              );
-              resolve(false);
-              return;
-            }
-            resolve(true);
-          }
-        );
-      } catch (error) {
-        console.error('Native messaging is unavailable:', error);
-        resolve(false);
-      }
-    }).finally(() => {
-      launchPromise = null;
-    });
+function launchApp() {
+  if (Date.now() < nativeHostUnavailableUntil) {
+    appLastError = 'The native launcher is not available. Start Syntax Downloader manually.';
+    return Promise.resolve(false);
   }
 
-  if (!(await launchPromise)) return false;
-  for (let attempt = 0; attempt < 20; attempt++) {
-    if (await pingApp()) return true;
+  launchPromise = new Promise((resolve) => {
+    try {
+      chrome.runtime.sendNativeMessage(
+        'com.syntax.downloader',
+        { command: 'launch' },
+        (response) => {
+          const error = chrome.runtime.lastError;
+          if (error) {
+            nativeHostUnavailableUntil = Date.now() + NATIVE_HOST_RETRY_MS;
+            console.warn('Could not launch Syntax Downloader:', error.message);
+            appLastError = 'The native launcher is not installed for this extension. Start the app manually or reinstall it.';
+            resolve(false);
+            return;
+          }
+          if (!response?.ok) {
+            appLastError = response?.error || 'The native launcher could not start the app.';
+            console.warn('Could not launch Syntax Downloader:', appLastError);
+            resolve(false);
+            return;
+          }
+          resolve(true);
+        }
+      );
+    } catch (error) {
+      nativeHostUnavailableUntil = Date.now() + NATIVE_HOST_RETRY_MS;
+      appLastError = 'The native launcher is unavailable. Start Syntax Downloader manually.';
+      console.warn('Native messaging is unavailable:', error);
+      resolve(false);
+    }
+  }).finally(() => {
+    launchPromise = null;
+  });
+  return launchPromise;
+}
+
+async function ensureAppConnected() {
+  if (await pingAppWithRetries()) return true;
+
+  if (!(await launchApp())) return false;
+
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if (await pingApp(APP_LAUNCH_PING_TIMEOUT_MS)) return true;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
+  appLastError = 'Syntax Downloader started but did not open its local bridge.';
   return false;
 }
 
@@ -308,12 +344,12 @@ async function sendToApp(url, filename, referrer, options = {}) {
 async function performSend(url, filename, referrer, options) {
   const connected = await ensureAppConnected();
   if (!connected) {
-    notifyActiveTabAppNotRunning();
-    showNotification(
-      'Syntax Downloader App Not Running',
-      'Launch the Windows desktop app to enable accelerated downloads.'
-    );
-    return { error: 'Syntax Downloader is not running.' };
+    notifyActiveTabAppNotRunning(options.tabId);
+    notifyAppOffline();
+    return {
+      error: appLastError || 'Syntax Downloader is not running.',
+      offline: true
+    };
   }
 
   const settings = await getSettings();
@@ -368,15 +404,16 @@ async function performSend(url, filename, referrer, options) {
   }
 }
 
-async function sendBatchToApp(items, referrer = '', pageUrl = '') {
+async function sendBatchToApp(items, referrer = '', pageUrl = '', tabId = undefined) {
   const connected = await ensureAppConnected();
   if (!connected) {
-    notifyActiveTabAppNotRunning();
-    showNotification(
-      'Syntax Downloader App Not Running',
-      'Launch the Windows desktop app to enable accelerated downloads.'
-    );
-    return { ok: false, error: 'Syntax Downloader is not running.' };
+    notifyActiveTabAppNotRunning(tabId);
+    notifyAppOffline();
+    return {
+      ok: false,
+      error: appLastError || 'Syntax Downloader is not running.',
+      offline: true
+    };
   }
 
   const settings = await getSettings();
@@ -481,11 +518,8 @@ chrome.downloads.onDeterminingFilename.addListener((downloadItem, suggest) => {
       const connected = await ensureAppConnected();
       if (!connected) {
         interceptedIds.delete(downloadItem.id);
-        notifyActiveTabAppNotRunning();
-        showNotification(
-          'Syntax Downloader App Not Running',
-          'Launch the Windows desktop app to enable accelerated downloads.'
-        );
+        notifyActiveTabAppNotRunning(downloadItem.tabId);
+        notifyAppOffline();
         finish();
         return;
       }
@@ -538,18 +572,35 @@ function showNotification(title, message) {
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icons/icon128.png'),
       title,
-      message
+      message,
+      priority: 0
     });
   } catch (error) {
     console.error('Could not show notification:', error);
   }
 }
 
-function notifyActiveTabAppNotRunning() {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    const tabId = tabs?.[0]?.id;
-    if (!tabId) return;
+function notifyAppOffline() {
+  const now = Date.now();
+  if (now - lastOfflineNoticeAt < OFFLINE_NOTICE_COOLDOWN_MS) return;
+  lastOfflineNoticeAt = now;
+  showNotification(
+    'Syntax Downloader App Not Running',
+    'Launch the Windows desktop app to enable accelerated downloads.'
+  );
+}
+
+function notifyActiveTabAppNotRunning(tabId) {
+  if (typeof tabId === 'number' && tabId >= 0) {
     chrome.tabs.sendMessage(tabId, { type: 'SHOW_APP_NOT_RUNNING_POPUP' }, () => {
+      void chrome.runtime.lastError;
+    });
+    return;
+  }
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const activeTabId = tabs?.[0]?.id;
+    if (typeof activeTabId !== 'number') return;
+    chrome.tabs.sendMessage(activeTabId, { type: 'SHOW_APP_NOT_RUNNING_POPUP' }, () => {
       void chrome.runtime.lastError;
     });
   });
@@ -723,7 +774,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             isStream: message.isStream,
             pageUrl: message.pageUrl
           });
-          sendResponse({ ok: !!result && !result.error, error: result?.error });
+          sendResponse({
+            ok: !!result && !result.error,
+            error: result?.error,
+            offline: !!result?.offline
+          });
           break;
         }
 
@@ -741,6 +796,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({
             ok: !!result && !result.error,
             error: result?.error,
+            offline: !!result?.offline,
             download: result?.download
           });
           break;
@@ -753,7 +809,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'GET_STATUS': {
-          const status = await pingApp();
+          const status = (await pingApp()) || (await pingApp(1500));
           sendResponse({
             connected: appConnected,
             status,
@@ -764,14 +820,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'GET_DOWNLOADS': {
-          try {
+          const fetchDownloads = async () => {
             const res = await fetch(`${activeAppBase}/api/downloads`, {
               signal: AbortSignal.timeout(2500)
             });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
-            sendResponse({ downloads: data.downloads || [] });
+            return Array.isArray(data.downloads) ? data.downloads : [];
+          };
+          try {
+            sendResponse({ downloads: await fetchDownloads() });
           } catch {
-            sendResponse({ downloads: [] });
+            // A single transient failure must not blank the popup list while
+            // the app is still running; retry once before giving up.
+            try {
+              sendResponse({ downloads: await fetchDownloads() });
+            } catch {
+              sendResponse({ downloads: null });
+            }
           }
           break;
         }
@@ -802,7 +868,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const result = await sendBatchToApp(
             message.items || [],
             message.referrer || sender.tab?.url || '',
-            message.pageUrl || sender.tab?.url || ''
+            message.pageUrl || sender.tab?.url || '',
+            sender.tab?.id
           );
           sendResponse(result);
           break;
