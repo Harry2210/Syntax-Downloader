@@ -103,6 +103,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
                         L"Syntax Downloader", MB_ICONERROR | MB_OK);
             exit_code = 1;
         } else {
+            // On the very first launch, open the Edge Add-ons page so the user
+            // can install the browser extension right away.
+            if (sdl::win32::is_first_run()) {
+                constexpr wchar_t kExtensionStoreUrl[] =
+                    L"https://microsoftedge.microsoft.com/addons/detail/syntax-downloader/"
+                    L"jaklgbecoeeeapglckfcidkenmmfhhpk";
+                if (sdl::win32::open_with_shell(kExtensionStoreUrl)) {
+                    sdl::win32::mark_first_run_completed();
+                }
+            }
             exit_code = frame.RunMessageLoop();
         }
     }

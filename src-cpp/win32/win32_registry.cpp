@@ -16,6 +16,8 @@ constexpr wchar_t kEdgeNativeSubkey[] = L"Software\\Microsoft\\Edge\\NativeMessa
 constexpr wchar_t kBraveNativeSubkey[] = L"Software\\BraveSoftware\\Brave-Browser\\NativeMessagingHosts\\com.syntax.downloader";
 constexpr wchar_t kVivaldiNativeSubkey[] = L"Software\\Vivaldi\\NativeMessagingHosts\\com.syntax.downloader";
 constexpr wchar_t kChromiumNativeSubkey[] = L"Software\\Chromium\\NativeMessagingHosts\\com.syntax.downloader";
+constexpr wchar_t kAppSubkey[] = L"Software\\Syntax Downloader";
+constexpr wchar_t kFirstRunValueName[] = L"FirstRunCompleted";
 
 bool reg_write_sz(HKEY root, const wchar_t* subkey, const wchar_t* value_name, const std::wstring& data, std::string* err) {
     HKEY key = nullptr;
@@ -91,6 +93,8 @@ bool register_native_messaging_hosts(const std::wstring& exe_path, const std::ws
     // Path-derived ID of the unpacked copy used on this machine, kept so the
     // extension keeps working before it is reloaded with the stable key.
     origins.push_back("chrome-extension://hbfbmfebinjmbjmolhfoopjmmeejdblp/");
+    // Microsoft Edge Add-ons store build.
+    origins.push_back("chrome-extension://jaklgbecoeeeapglckfcidkenmmfhhpk/");
     manifest.set("allowed_origins", std::move(origins));
 
     std::string body = manifest.dump(2);
@@ -102,6 +106,31 @@ bool register_native_messaging_hosts(const std::wstring& exe_path, const std::ws
         if (!reg_write_sz(HKEY_CURRENT_USER, subkey, L"", manifest_path, err)) ok = false;
     }
     return ok;
+}
+
+bool is_first_run() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kAppSubkey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
+        return true;
+    }
+    DWORD type = 0;
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    LONG rc = RegQueryValueExW(key, kFirstRunValueName, nullptr, &type,
+                               reinterpret_cast<BYTE*>(&value), &size);
+    RegCloseKey(key);
+    return !(rc == ERROR_SUCCESS && type == REG_DWORD && value != 0);
+}
+
+void mark_first_run_completed() {
+    HKEY key = nullptr;
+    LONG rc = RegCreateKeyExW(HKEY_CURRENT_USER, kAppSubkey, 0, nullptr,
+                              REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (rc != ERROR_SUCCESS) return;
+    DWORD value = 1;
+    RegSetValueExW(key, kFirstRunValueName, 0, REG_DWORD,
+                   reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
 }
 
 } // namespace sdl::win32

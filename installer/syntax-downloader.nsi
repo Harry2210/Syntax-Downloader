@@ -13,6 +13,7 @@ Unicode True
 !define EXT_ID_LEGACY "bipnlkimdcbalpjhfdohfkglafnikjla"
 !define EXT_ID_STABLE "amepbmlihicokjagofjdnhgmldhoholn"
 !define EXT_ID_UNPACKED "hbfbmfebinjmbjmolhfoopjmmeejdblp"
+!define EXT_ID_STORE "jaklgbecoeeeapglckfcidkenmmfhhpk"
 
 Var IsUpdate
 Var WelcomeTitle
@@ -181,7 +182,8 @@ Section "${APP_NAME} (Required)" SecCore
             FileWrite $R0 '    "chrome-extension://${EXT_ID_PINNED}/",$\r$\n'
             FileWrite $R0 '    "chrome-extension://${EXT_ID_LEGACY}/",$\r$\n'
             FileWrite $R0 '    "chrome-extension://${EXT_ID_STABLE}/",$\r$\n'
-            FileWrite $R0 '    "chrome-extension://${EXT_ID_UNPACKED}/"$\r$\n'
+            FileWrite $R0 '    "chrome-extension://${EXT_ID_UNPACKED}/",$\r$\n'
+            FileWrite $R0 '    "chrome-extension://${EXT_ID_STORE}/"$\r$\n'
             FileWrite $R0 '  ]$\r$\n'
             FileWrite $R0 "}$\r$\n"
             FileClose $R0
