@@ -1,2 +1,0 @@
-JAVA_VERSION="25.0.5.1"
-MODULES="java.base java.datatransfer java.xml java.prefs java.desktop java.instrument java.logging java.net.http jdk.accessibility jdk.crypto.ec jdk.unsupported"
