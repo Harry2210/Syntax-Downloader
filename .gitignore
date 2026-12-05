@@ -1,30 +1,11 @@
-# Dependencies
-node_modules/
-.pnp
-.pnp.js
+# Ignore Gradle project-specific cache directory
+.gradle
+.kotlin
 
-# Production builds & installers
-dist/
-dist-ui/
-dist-unpacked/
-build/
-portable/
-installer/*.exe
-*.exe.blockmap
-/src-tauri/target/
+# Ignore Gradle build output directory
+build
+.idea
+local.properties
 
-# Temporary test & scratch files
-scratch/
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# OS / Editor metadata
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
-
-# Application runtime data & metadata
-*.syntax_sdl
+# Ignore android keystores
+*.jks

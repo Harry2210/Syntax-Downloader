@@ -1,0 +1,59 @@
+package com.syntaxdownloader.desktop.pages.about
+
+import com.syntaxdownloader.desktop.AppComponent
+import com.syntaxdownloader.desktop.window.custom.CustomWindow
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.v2.WindowBoundsProvider
+import androidx.compose.ui.window.v2.WindowPositionProvider
+import androidx.compose.ui.window.v2.WindowSizeProvider
+import androidx.compose.ui.window.v2.rememberWindowState
+import com.syntaxdownloader.desktop.window.custom.WindowIcon
+import com.syntaxdownloader.desktop.window.custom.rememberWindowController
+import com.syntaxdownloader.shared.util.ui.icon.MyIcons
+import com.syntaxdownloader.shared.util.ui.theme.LocalUiScale
+import com.syntaxdownloader.resources.Res
+import com.syntaxdownloader.util.compose.resources.myStringResource
+import com.syntaxdownloader.util.desktop.screen.applyUiScale
+
+@Composable
+fun ShowAboutDialog(appComponent: AppComponent) {
+    if (appComponent.showAboutPage.collectAsState().value) {
+        AboutDialog(
+            onClose = {
+                appComponent.closeAbout()
+            }
+        )
+    }
+}
+
+@Composable
+fun AboutDialog(
+    onClose: () -> Unit,
+) {
+    CustomWindow(
+        resizable = false,
+        onRequestToggleMaximize = null,
+        alwaysOnTop = false,
+        onRequestMinimize = null,
+        state = rememberWindowState(
+            initialBoundsProvider = WindowBoundsProvider(
+                sizeProvider = WindowSizeProvider.Fixed(
+                    DpSize(600.dp, 310.dp)
+                        .applyUiScale(LocalUiScale.current)
+                ),
+                positionProvider = WindowPositionProvider.AlignedToScreenAvailableBounds(Alignment.Center)
+            ),
+        ),
+        onCloseRequest = onClose,
+        windowController = rememberWindowController(
+            title = myStringResource(Res.string.about),
+        ),
+    ) {
+        WindowIcon(MyIcons.info)
+        AboutPage()
+    }
+}

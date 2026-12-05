@@ -1,0 +1,46 @@
+package com.syntaxdownloader.desktop.pages.editdownload
+
+import com.syntaxdownloader.shared.downloaderinui.DownloaderInUiRegistry
+import com.syntaxdownloader.shared.pagemanager.DownloadErrorDialogManager
+import com.syntaxdownloader.shared.pages.editdownload.BaseEditDownloadComponent
+import com.syntaxdownloader.shared.util.mvi.ContainsEffects
+import com.syntaxdownloader.shared.util.mvi.supportEffects
+import com.syntaxdownloader.shared.util.DownloadSystem
+import com.syntaxdownloader.shared.util.FileIconProvider
+import com.arkivanov.decompose.ComponentContext
+import com.syntaxdownloader.downloader.downloaditem.DownloadJobExtraConfig
+import com.syntaxdownloader.downloader.downloaditem.IDownloadItem
+import kotlinx.coroutines.flow.*
+import org.koin.core.component.KoinComponent
+
+sealed interface EditDownloadPageEffects {
+    data object BringToFront : EditDownloadPageEffects
+}
+
+class DesktopEditDownloadComponent(
+    ctx: ComponentContext,
+    onRequestClose: () -> Unit,
+    downloadId: Long,
+    acceptEdit: StateFlow<Boolean>,
+    onEdited: ((IDownloadItem) -> Unit, DownloadJobExtraConfig?) -> Unit,
+    downloadSystem: DownloadSystem,
+    downloaderInUiRegistry: DownloaderInUiRegistry,
+    iconProvider: FileIconProvider,
+    downloadErrorDialogManager: DownloadErrorDialogManager,
+) : BaseEditDownloadComponent(
+    ctx = ctx,
+    downloadSystem = downloadSystem,
+    downloaderInUiRegistry = downloaderInUiRegistry,
+    iconProvider = iconProvider,
+    onEdited = onEdited,
+    onRequestClose = onRequestClose,
+    downloadId = downloadId,
+    acceptEdit = acceptEdit,
+    downloadErrorDialogManager = downloadErrorDialogManager,
+),
+    ContainsEffects<EditDownloadPageEffects> by supportEffects(),
+    KoinComponent {
+    fun bringToFront() {
+        sendEffect(EditDownloadPageEffects.BringToFront)
+    }
+}

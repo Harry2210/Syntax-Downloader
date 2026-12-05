@@ -1,0 +1,131 @@
+package com.syntaxdownloader.shared.pages.home.queue
+
+import androidx.compose.runtime.Stable
+import com.syntaxdownloader.resources.Res
+import com.syntaxdownloader.shared.util.ui.icon.MyIcons
+import com.syntaxdownloader.downloader.db.QueueModel
+import com.syntaxdownloader.downloader.queue.DefaultQueueInfo
+import com.syntaxdownloader.downloader.queue.DownloadQueue
+import com.syntaxdownloader.downloader.queue.QueueManager
+import com.syntaxdownloader.util.compose.action.MenuItem
+import com.syntaxdownloader.util.compose.action.buildMenu
+import com.syntaxdownloader.util.compose.action.simpleAction
+import com.syntaxdownloader.util.compose.asStringSource
+import com.syntaxdownloader.util.flow.mapStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+@Stable
+class QueueActions(
+    private val scope: CoroutineScope,
+    private val queueManager: QueueManager,
+    val mainQueueModel: QueueModel?,
+    private val requestDelete: (QueueModel) -> Unit,
+    private val requestEdit: (QueueModel) -> Unit,
+    private val requestClearItems: (QueueModel) -> Unit,
+    private val onRequestNewQueue: () -> Unit,
+) {
+    private val mainItemExists = MutableStateFlow(mainQueueModel != null)
+
+    fun downloadQueueOrNull(): DownloadQueue? {
+        val qId = mainQueueModel?.id ?: return null
+        return runCatching {
+            queueManager.getQueue(qId)
+        }.getOrNull()
+    }
+
+    private inline fun useItem(
+        block: (QueueModel) -> Unit,
+    ) {
+        mainQueueModel?.let(block)
+    }
+
+    val deleteAction = simpleAction(
+        title = Res.string.delete.asStringSource(),
+        icon = MyIcons.remove,
+        checkEnable = MutableStateFlow(run {
+            val item = mainQueueModel ?: return@run false
+            item.id != DefaultQueueInfo.ID
+        }),
+        onActionPerformed = {
+            scope.launch {
+                useItem {
+                    requestDelete(it)
+                }
+            }
+        },
+    )
+    val editAction = simpleAction(
+        title = Res.string.edit.asStringSource(),
+        icon = MyIcons.settings,
+        checkEnable = mainItemExists,
+        onActionPerformed = {
+            scope.launch {
+                useItem {
+                    requestEdit(it)
+                }
+            }
+        },
+    )
+    val clearItems = simpleAction(
+        title = Res.string.clear_queue_items.asStringSource(),
+        icon = MyIcons.clear,
+        checkEnable = mainItemExists,
+        onActionPerformed = {
+            scope.launch {
+                useItem {
+                    requestClearItems(it)
+                }
+            }
+        },
+    )
+
+    val addQueueAction = simpleAction(
+        title = Res.string.add_new_queue.asStringSource(),
+        icon = MyIcons.add,
+        onActionPerformed = {
+            scope.launch {
+                onRequestNewQueue()
+            }
+        },
+    )
+
+    val start = simpleAction(
+        title = Res.string.start_queue.asStringSource(),
+        icon = MyIcons.queueStart,
+        checkEnable = run {
+            downloadQueueOrNull()?.activeFlow?.mapStateFlow { !it }
+                ?: MutableStateFlow(false)
+        },
+        onActionPerformed = {
+            scope.launch {
+                downloadQueueOrNull()?.start()
+            }
+        },
+    )
+    val stop = simpleAction(
+        title = Res.string.stop_queue.asStringSource(),
+        icon = MyIcons.queueStop,
+        checkEnable = run {
+            downloadQueueOrNull()?.activeFlow
+                ?: MutableStateFlow(false)
+        },
+        onActionPerformed = {
+            scope.launch {
+                downloadQueueOrNull()?.stop()
+            }
+        },
+    )
+
+    val menu: List<MenuItem> = buildMenu {
+        +start
+        +stop
+        separator()
+        +editAction
+        +deleteAction
+        +clearItems
+        separator()
+        +addQueueAction
+    }
+}

@@ -1,0 +1,5 @@
+package com.syntaxdownloader.downloader.downloaditem.hls
+
+import com.syntaxdownloader.downloader.downloaditem.http.IHttpBasedDownloadCredentials
+
+interface IHLSCredentials : IHttpBasedDownloadCredentials
