@@ -2,7 +2,7 @@
     "manifest_version":  3,
     "name":  "Syntax-Downloader",
     "description":  "Send browser downloads, direct videos, and YouTube videos to Syntax-Downloader.",
-    "version":  "1.0.5",
+    "version":  "1.2.7",
     "permissions":  [
                         "downloads",
                         "nativeMessaging",

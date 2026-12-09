@@ -2,7 +2,23 @@ const HOST_NAME = "com.syntaxdownloader";
 const MEDIA_DOWNLOAD_MESSAGE = "syntax-downloader:media-download";
 const VIDEO_DOWNLOAD_MESSAGE = "syntax-downloader:video-download";
 
-chrome.downloads.onCreated.addListener(handleDownload);
+const handledDownloadIds = new Set();
+const bypassedDownloadUrls = new Set();
+let interceptDownloads = true;
+
+chrome.storage.local.get({ interceptDownloads: true }, (settings) => {
+  interceptDownloads = settings.interceptDownloads !== false;
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === "local" && changes.interceptDownloads) {
+    interceptDownloads = changes.interceptDownloads.newValue !== false;
+  }
+});
+
+// onCreated fires as soon as a download begins. Pausing and cancelling it
+// synchronously here stops it before any meaningful data is written.
+chrome.downloads.onCreated.addListener(handleDownloadCreated);
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== MEDIA_DOWNLOAD_MESSAGE && message?.type !== VIDEO_DOWNLOAD_MESSAGE) return false;
@@ -46,36 +62,86 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true;
 });
 
-async function handleDownload(download) {
-  try {
-    const interceptDownloads = await getInterceptionEnabled();
-    if (!interceptDownloads || !isHttpUrl(download.url) || isYouTubeUrl(download.url)) return;
+function handleDownloadCreated(download) {
+  if (!shouldIntercept(download)) return;
+  interceptDownload(download);
+}
 
-    await sendToApp({
-      type: "http",
-      link: download.url,
-      downloadPage: download.url,
-      suggestedName: download.filename
-        ? download.filename.split(/[\\/]/).pop()
-        : null
-    });
-    await chrome.downloads.cancel(download.id);
-  } catch (error) {
+function shouldIntercept(download) {
+  if (!interceptDownloads) return false;
+  if (!download?.url) return false;
+  if (handledDownloadIds.has(download.id)) return false;
+  if (bypassedDownloadUrls.has(download.url)) return false;
+  if (!isHttpUrl(download.url) || isYouTubeUrl(download.url)) return false;
+  return true;
+}
+
+function interceptDownload(download) {
+  // Mark the download and stop it synchronously, before any async work, so the
+  // browser does not start downloading while native messaging is in flight.
+  handledDownloadIds.add(download.id);
+  setTimeout(() => handledDownloadIds.delete(download.id), 30000);
+
+  stopDownload(download.id);
+
+  const item = {
+    type: "http",
+    link: download.url,
+    downloadPage: download.referrer || download.url,
+    suggestedName: download.filename
+      ? download.filename.split(/[\\/]/).pop()
+      : null
+  };
+
+  sendToApp(item).catch((error) => {
     console.error("Could not hand the browser download to Syntax-Downloader.", error);
+    restoreDownload(item);
+  });
+}
+
+function stopDownload(id) {
+  // Both calls are wrapped because the download may already have finished or
+  // been cancelled by the user. Reading lastError prevents Chrome from
+  // reporting "Unchecked runtime.lastError: Download must be in progress".
+  try {
+    chrome.downloads.pause(id, () => void chrome.runtime.lastError);
+  } catch {
+    // The download may already be gone.
+  }
+
+  try {
+    chrome.downloads.cancel(id, () => void chrome.runtime.lastError);
+  } catch {
+    // The download may already be gone.
   }
 }
 
-function getInterceptionEnabled() {
-  return new Promise((resolve, reject) => {
-    chrome.storage.local.get({ interceptDownloads: true }, (settings) => {
-      const error = chrome.runtime.lastError;
-      if (error) {
-        reject(new Error(error.message));
-        return;
+function restoreDownload(item) {
+  // If the app rejected the download, put it back in the browser instead of
+  // silently dropping it. The bypass prevents us from intercepting our own
+  // re-download.
+  bypassedDownloadUrls.add(item.link);
+  setTimeout(() => bypassedDownloadUrls.delete(item.link), 30000);
+
+  try {
+    chrome.downloads.download(
+      {
+        url: item.link,
+        filename: item.suggestedName || undefined,
+        conflictAction: "uniquify",
+        saveAs: false
+      },
+      () => {
+        if (chrome.runtime.lastError) {
+          bypassedDownloadUrls.delete(item.link);
+          console.error("Could not restore the browser download.", chrome.runtime.lastError.message);
+        }
       }
-      resolve(settings.interceptDownloads);
-    });
-  });
+    );
+  } catch (error) {
+    bypassedDownloadUrls.delete(item.link);
+    console.error("Could not restore the browser download.", error);
+  }
 }
 
 function isHttpUrl(value) {
