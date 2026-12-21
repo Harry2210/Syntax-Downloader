@@ -3,7 +3,6 @@ const MEDIA_DOWNLOAD_MESSAGE = "syntax-downloader:media-download";
 const VIDEO_DOWNLOAD_MESSAGE = "syntax-downloader:video-download";
 
 const handledDownloadIds = new Set();
-const bypassedDownloadUrls = new Set();
 let interceptDownloads = true;
 let disabledSites = [];
 
@@ -140,7 +139,6 @@ function shouldIntercept(download) {
   if (download.byExtensionId && download.byExtensionId === chrome.runtime.id) return false;
   if (isSiteDisabled(download.url)) return false;
   if (handledDownloadIds.has(download.id)) return false;
-  if (bypassedDownloadUrls.has(download.url)) return false;
   if (!isHttpUrl(download.url) || isYouTubeUrl(download.url)) return false;
   return true;
 }
@@ -154,12 +152,9 @@ function isSiteDisabled(value) {
 }
 
 function interceptDownload(download) {
-  // Mark the download and stop it synchronously, before any async work, so the
-  // browser does not start downloading while native messaging is in flight.
+  // Mark the download so we never handle it twice.
   handledDownloadIds.add(download.id);
-  setTimeout(() => handledDownloadIds.delete(download.id), 30000);
-
-  stopDownload(download.id);
+  setTimeout(() => handledDownloadIds.delete(download.id), 120000);
 
   const item = {
     type: "http",
@@ -170,22 +165,37 @@ function interceptDownload(download) {
       : null
   };
 
-  sendToApp(item).catch((error) => {
-    console.error("Could not hand the browser download to Syntax-Downloader.", error);
-    restoreDownload(item);
+  // Hold the browser download while the app is opening. It is cancelled only
+  // after the app accepted the link; if the hand-off fails the browser
+  // download simply resumes, so nothing is lost.
+  holdDownload(download.id).then(async (wasHeld) => {
+    try {
+      await sendToApp(item);
+      cancelDownload(download.id);
+    } catch (error) {
+      console.error("Could not hand the browser download to Syntax-Downloader.", error);
+      if (wasHeld) {
+        resumeDownload(download.id);
+      }
+    }
   });
 }
 
-function stopDownload(id) {
-  // Both calls are wrapped because the download may already have finished or
-  // been cancelled by the user. Reading lastError prevents Chrome from
-  // reporting "Unchecked runtime.lastError: Download must be in progress".
-  try {
-    chrome.downloads.pause(id, () => void chrome.runtime.lastError);
-  } catch {
-    // The download may already be gone.
-  }
+function holdDownload(id) {
+  return new Promise((resolve) => {
+    try {
+      chrome.downloads.pause(id, () => {
+        // Reading lastError prevents Chrome from logging an unchecked error
+        // when the download already finished.
+        resolve(!chrome.runtime.lastError);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
 
+function cancelDownload(id) {
   try {
     chrome.downloads.cancel(id, () => void chrome.runtime.lastError);
   } catch {
@@ -193,31 +203,11 @@ function stopDownload(id) {
   }
 }
 
-function restoreDownload(item) {
-  // If the app rejected the download, put it back in the browser instead of
-  // silently dropping it. The bypass prevents us from intercepting our own
-  // re-download.
-  bypassedDownloadUrls.add(item.link);
-  setTimeout(() => bypassedDownloadUrls.delete(item.link), 30000);
-
+function resumeDownload(id) {
   try {
-    chrome.downloads.download(
-      {
-        url: item.link,
-        filename: item.suggestedName || undefined,
-        conflictAction: "uniquify",
-        saveAs: false
-      },
-      () => {
-        if (chrome.runtime.lastError) {
-          bypassedDownloadUrls.delete(item.link);
-          console.error("Could not restore the browser download.", chrome.runtime.lastError.message);
-        }
-      }
-    );
-  } catch (error) {
-    bypassedDownloadUrls.delete(item.link);
-    console.error("Could not restore the browser download.", error);
+    chrome.downloads.resume(id, () => void chrome.runtime.lastError);
+  } catch {
+    // The download may already be gone.
   }
 }
 

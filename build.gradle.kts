@@ -14,7 +14,7 @@ plugins {
     id(Plugins.changeLog)
 }
 
-val defaultSemVersion = "2.0.0"
+val defaultSemVersion = "2.0.1"
 val fallBackVersion = "$defaultSemVersion-untagged"
 
 gitVersion {
