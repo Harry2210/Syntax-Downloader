@@ -30,10 +30,20 @@ class IntegrationHandlerImp : IntegrationHandler, KoinComponent {
     override suspend fun addDownloadByGui(
         request: AddDownloadsFromIntegration
     ) {
-        val list = request.items
         val options = request.options
+        // Playlist/channel links are expanded into their individual videos
+        // before they reach the add dialog.
+        val items = request.items.flatMap { item ->
+            if (item is YtDlpDownloadCredentialsFromIntegration) {
+                downloaderInUiRegistry.expandLinks(listOf(item.link)).map { expandedLink ->
+                    item.copy(link = expandedLink)
+                }
+            } else {
+                listOf(item)
+            }
+        }
         appComponent.externalCredentialComingIntoApp(
-            list.map {
+            items.map {
                 convertToDownloadSystemCredentials(it)
             },
             options = ImportOptions(

@@ -11,6 +11,8 @@ import com.syntaxdownloader.shared.downloaderinui.DownloadSize
 import com.syntaxdownloader.shared.downloaderinui.add.NewDownloadInputs
 import com.syntaxdownloader.shared.downloaderinui.http.applyToHttpDownload
 import com.syntaxdownloader.shared.downloaderinui.ytdlp.YtDlpLinkChecker
+import com.syntaxdownloader.shared.ui.configurable.item.BooleanConfigurable
+import com.syntaxdownloader.shared.ui.configurable.item.EnumConfigurable
 import com.syntaxdownloader.shared.ui.configurable.item.StringConfigurable
 import com.syntaxdownloader.shared.ui.configurable.item.ToggleableSpeedLimitConfigurable
 import com.syntaxdownloader.shared.util.EmptyStringSource
@@ -38,6 +40,8 @@ class YtDlpNewDownloadInputs(
     >(downloadUiChecker) {
 
     private var speedLimit = MutableStateFlow(0L)
+    private var qualityHeight = MutableStateFlow<Int?>(null)
+    private var audioOnly = MutableStateFlow(false)
 
     override val downloadItem: StateFlow<YtDlpDownloadItem> = combineStateFlows(
         credentials,
@@ -45,11 +49,18 @@ class YtDlpNewDownloadInputs(
         name,
         downloadSize,
         speedLimit,
-    ) { credentials, folder, name, length, speedLimit ->
+        qualityHeight,
+        audioOnly,
+    ) { credentials, folder, name, length, speedLimit, qualityHeight, audioOnly ->
+        val effectiveName = if (audioOnly && name.endsWith(".mp4", ignoreCase = true)) {
+            name.dropLast(4) + ".m4a"
+        } else {
+            name
+        }
         YtDlpDownloadItem(
             id = -1,
             folder = folder,
-            name = name,
+            name = effectiveName,
             link = credentials.link,
             contentLength = length?.bytes ?: IDownloadItem.LENGTH_UNKNOWN,
             dateAdded = openedTime,
@@ -58,6 +69,8 @@ class YtDlpNewDownloadInputs(
             status = DownloadStatus.Added,
             speedLimit = speedLimit,
             duration = downloadUiChecker.responseInfo.value?.duration,
+            videoQualityHeight = qualityHeight,
+            audioOnly = audioOnly,
         ).withCredentials(credentials)
     }
 
@@ -86,6 +99,21 @@ class YtDlpNewDownloadInputs(
                 ).asStringSource()
             }
         ),
+        EnumConfigurable<Int?>(
+            title = "Video quality".asStringSource(),
+            description = "Preferred maximum video quality. \"Best\" uses the highest compatible quality.".asStringSource(),
+            backedBy = qualityHeight,
+            itemTitle = {
+                it?.let { height -> "${height}p".asStringSource() } ?: "Best".asStringSource()
+            },
+            possibleValues = listOf(null, 1080, 720, 480, 360),
+        ),
+        BooleanConfigurable(
+            title = "Audio only".asStringSource(),
+            description = "Download only the audio track (M4A).".asStringSource(),
+            backedBy = audioOnly,
+            describe = { if (it) "On".asStringSource() else "Off".asStringSource() },
+        ),
         StringConfigurable(
             Res.string.download_item_settings_user_agent.asStringSource(),
             Res.string.download_item_settings_user_agent_description.asStringSource(),
@@ -101,6 +129,29 @@ class YtDlpNewDownloadInputs(
             backedBy = credentials.mapTwoWayStateFlow(
                 map = { it.downloadPage.orEmpty() },
                 unMap = { copy(downloadPage = it.takeIf { it.isNotEmpty() }) }
+            ),
+            describe = { EmptyStringSource }
+        ),
+        StringConfigurable(
+            title = "Cookies".asStringSource(),
+            description = "Optional. Paste a Cookie header or the path to a cookies.txt file to download age-restricted or account-only videos.".asStringSource(),
+            backedBy = credentials.mapTwoWayStateFlow(
+                map = { credentials ->
+                    credentials.headers?.entries
+                        ?.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+                        ?.value
+                        .orEmpty()
+                },
+                unMap = { value ->
+                    val newHeaders = headers.orEmpty().toMutableMap()
+                    newHeaders.keys
+                        .filter { it.equals("Cookie", ignoreCase = true) }
+                        .forEach { newHeaders.remove(it) }
+                    if (value.isNotBlank()) {
+                        newHeaders["Cookie"] = value.trim()
+                    }
+                    copy(headers = newHeaders.ifEmpty { null })
+                }
             ),
             describe = { EmptyStringSource }
         ),

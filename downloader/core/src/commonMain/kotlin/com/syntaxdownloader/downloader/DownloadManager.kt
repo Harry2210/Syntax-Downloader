@@ -320,7 +320,7 @@ class DownloadManager(
         context: DownloadItemContext = EmptyContext,
     ) {
         downloadJobs.filter {
-            it.status.value == DownloadJobStatus.Downloading
+            it.status.value is DownloadJobStatus.IsActive
         }.map {
             scope.async {
                 pause(it.id, context)

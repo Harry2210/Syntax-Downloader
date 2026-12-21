@@ -14,21 +14,25 @@ class YtDlpDestination(
     @Volatile
     var stagedOutputFile: File? = null
 
-    val outputTemplate: File
-        get() = File(workDir, "output.%(ext)s")
-
     fun findCompletedFile(): File? {
         stagedOutputFile?.takeIf { it.isFile }?.let { return it }
         if (!workDir.isDirectory) return null
-        val candidates = workDir.listFiles().orEmpty()
+        val files = workDir.listFiles().orEmpty()
             .filter { file ->
                 file.isFile &&
                     file.name.startsWith("output.") &&
                     !file.name.endsWith(".part", ignoreCase = true) &&
                     !file.name.endsWith(".ytdl", ignoreCase = true) &&
-                    !file.name.endsWith(".temp", ignoreCase = true)
+                    !file.name.endsWith(".temp", ignoreCase = true) &&
+                    !file.name.endsWith(".assembling", ignoreCase = true)
             }
-        return candidates.maxByOrNull { it.length() }?.also {
+        // The merged output is named exactly "output.<container>"; formats
+        // downloaded by the old yt-dlp flow look like "output.f137.mp4" and
+        // must not be mistaken for the finished video.
+        val exactOutput = files
+            .filter { file -> file.name.substringAfter("output.").count { it == '.' } == 0 }
+            .maxByOrNull { it.length() }
+        return (exactOutput ?: files.maxByOrNull { it.length() })?.also {
             stagedOutputFile = it
         }
     }
@@ -52,7 +56,7 @@ class YtDlpDestination(
     }
 
     override fun flush() {
-        // yt-dlp writes directly to workDir files.
+        // Streams are written directly to files inside workDir.
     }
 
     override fun onAllPartsCompleted(onProgressUpdate: (Int?) -> Unit) {

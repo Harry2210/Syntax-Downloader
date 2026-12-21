@@ -4,6 +4,7 @@ import com.syntaxdownloader.downloader.downloaditem.IDownloadItem
 import com.syntaxdownloader.downloader.downloaditem.ytdlp.YtDlpDownloadCredentials
 import com.syntaxdownloader.downloader.downloaditem.ytdlp.YtDlpResponseInfo
 import com.syntaxdownloader.downloader.downloaditem.ytdlp.YtDlpToolsManager
+import com.syntaxdownloader.downloader.downloaditem.ytdlp.YtDlpUrlUtils
 import com.syntaxdownloader.shared.downloaderinui.DownloadSize
 import com.syntaxdownloader.shared.downloaderinui.LinkChecker
 import com.syntaxdownloader.shared.util.FilenameFixer
@@ -39,6 +40,14 @@ class YtDlpLinkChecker(
     }
 
     override suspend fun actualCheck(credentials: YtDlpDownloadCredentials): YtDlpResponseInfo {
+        if (YtDlpUrlUtils.isYouTubeCollectionUrl(credentials.link)) {
+            return YtDlpResponseInfo(
+                webpageUrl = credentials.link,
+                unsuccessFullException = IllegalStateException(
+                    "This is a playlist or channel link. Send it from the browser or use the batch download page to add all of its videos."
+                ),
+            )
+        }
         return toolsManager.probeVideo(credentials)
     }
 }

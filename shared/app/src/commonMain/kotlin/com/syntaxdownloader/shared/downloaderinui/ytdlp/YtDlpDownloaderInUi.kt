@@ -105,7 +105,15 @@ class YtDlpDownloaderInUi(
     }
 
     override fun supportsThisLink(link: String): Boolean {
-        return YtDlpUrlUtils.isYouTubeVideoUrl(link)
+        return YtDlpUrlUtils.isYouTubeVideoUrl(link) || YtDlpUrlUtils.isYouTubeCollectionUrl(link)
+    }
+
+    override fun canExpandLink(link: String): Boolean {
+        return YtDlpUrlUtils.isYouTubeCollectionUrl(link)
+    }
+
+    override suspend fun expandLink(link: String): List<String> {
+        return downloader.toolsManager.expandLink(link)
     }
 
     override fun createMinimumCredentials(link: String): YtDlpDownloadCredentials {

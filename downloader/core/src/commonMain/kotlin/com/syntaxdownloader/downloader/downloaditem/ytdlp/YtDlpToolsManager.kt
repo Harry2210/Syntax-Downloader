@@ -1,6 +1,6 @@
 package com.syntaxdownloader.downloader.downloaditem.ytdlp
 
-import com.syntaxdownloader.downloader.downloaditem.IDownloadItem
+import com.syntaxdownloader.downloader.utils.speedlimiter.SpeedLimiter
 import com.syntaxdownloader.util.tryAtomicMove
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -10,24 +10,29 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
+/**
+ * Provides YouTube extraction and the small external tool set that is still
+ * needed.
+ *
+ * Extraction and downloading are done natively inside the app
+ * ([YouTubeExtractor] and [YouTubeStreamDownloader]); the only external binary
+ * that may be required is FFmpeg, and only to merge a separate video and audio
+ * stream into one file (a fast local remux with `-c copy`).
+ */
 class YtDlpToolsManager(
     private val toolsDir: File,
     okHttpClient: OkHttpClient,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val extraSearchDirs: List<File> = emptyList(),
 ) {
+    private val client = okHttpClient
+
     private val downloadClient = okHttpClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.MINUTES)
@@ -36,123 +41,151 @@ class YtDlpToolsManager(
     private val installLock = Mutex()
 
     private val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
-    private val isMac = System.getProperty("os.name").orEmpty().lowercase().let {
-        it.contains("mac") || it.contains("darwin")
-    }
 
-    private val ytDlpBinaryName = if (isWindows) "yt-dlp.exe" else "yt-dlp"
     private val ffmpegBinaryName = if (isWindows) "ffmpeg.exe" else "ffmpeg"
     private val ffprobeBinaryName = if (isWindows) "ffprobe.exe" else "ffprobe"
 
-    fun findYtDlp(): File? = findExecutable(ytDlpBinaryName)
+    private val extractor = YouTubeExtractor(
+        okHttpClient = okHttpClient,
+        json = json,
+    )
 
     fun findFfmpeg(): File? = findExecutable(ffmpegBinaryName)
 
-    suspend fun ensureTools(requireFfmpeg: Boolean = true): ResolvedYtDlpTools = withContext(Dispatchers.IO) {
-        installLock.withLock {
-            toolsDir.mkdirs()
-            val ytDlp = findYtDlp() ?: downloadYtDlp()
-            val ffmpeg = findFfmpeg() ?: if (requireFfmpeg && isWindows) {
-                downloadWindowsFfmpeg()
-            } else {
-                null
-            }
-            ResolvedYtDlpTools(
-                ytDlpExecutable = ytDlp,
-                ffmpegDirectory = ffmpeg?.parentFile,
-            )
+    fun createStreamDownloader(speedLimiters: List<SpeedLimiter>): YouTubeStreamDownloader {
+        return YouTubeStreamDownloader(client, speedLimiters)
+    }
+
+    suspend fun extractVideo(
+        link: String,
+        maxHeight: Int? = null,
+        audioOnly: Boolean = false,
+        headers: Map<String, String>? = null,
+    ): YouTubeVideoInfo {
+        return extractor.extract(
+            link = link,
+            maxHeight = maxHeight,
+            audioOnly = audioOnly,
+            headers = headers,
+        )
+    }
+
+    suspend fun expandLink(link: String): List<String> = withContext(Dispatchers.IO) {
+        if (YtDlpUrlUtils.isYouTubeCollectionUrl(link)) {
+            extractor.extractPlaylist(link)
+        } else {
+            listOf(link)
         }
     }
 
     suspend fun probeVideo(credentials: YtDlpDownloadCredentials): YtDlpResponseInfo = withContext(Dispatchers.IO) {
-        val tools = ensureTools(requireFfmpeg = false)
-        val command = buildList {
-            add(tools.ytDlpExecutable.absolutePath)
-            add("--no-playlist")
-            add("--dump-single-json")
-            add("--no-warnings")
-            addHeaderArgs(credentials, this)
-            add("--")
-            add(credentials.link)
+        val info = extractor.extract(
+            link = credentials.link,
+            headers = credentials.headers,
+        )
+        YtDlpResponseInfo(
+            title = info.title,
+            contentLength = info.estimatedBytes,
+            duration = info.durationSeconds,
+            webpageUrl = info.pageUrl,
+        )
+    }
+
+    suspend fun ensureFfmpeg(): File? = withContext(Dispatchers.IO) {
+        installLock.withLock {
+            toolsDir.mkdirs()
+            findFfmpeg() ?: if (isWindows) {
+                downloadWindowsFfmpeg()
+            } else {
+                null
+            }
         }
+    }
 
+    /**
+     * Merges [videoFile] and [audioFile] into [outputFile] without re-encoding.
+     * When [audioFile] is null the stream is only remuxed into the output
+     * container.
+     */
+    suspend fun muxStreams(
+        videoFile: File,
+        audioFile: File?,
+        outputFile: File,
+    ) = withContext(Dispatchers.IO) {
+        val ffmpeg = ensureFfmpeg()
+            ?: error("FFmpeg is required to merge the video and audio streams.")
+        outputFile.parentFile?.mkdirs()
+        if (outputFile.exists()) {
+            outputFile.delete()
+        }
+        val command = buildList {
+            add(ffmpeg.absolutePath)
+            add("-hide_banner")
+            add("-loglevel")
+            add("error")
+            add("-y")
+            add("-i")
+            add(videoFile.absolutePath)
+            if (audioFile != null) {
+                add("-i")
+                add(audioFile.absolutePath)
+            }
+            val isMp3 = outputFile.extension.equals("mp3", ignoreCase = true)
+            if (isMp3) {
+                add("-vn")
+                add("-c:a")
+                add("libmp3lame")
+                add("-q:a")
+                add("2")
+            } else {
+                add("-c")
+                add("copy")
+                if (outputFile.extension.equals("mp4", ignoreCase = true) ||
+                    outputFile.extension.equals("m4a", ignoreCase = true) ||
+                    outputFile.extension.equals("mov", ignoreCase = true)
+                ) {
+                    add("-movflags")
+                    add("+faststart")
+                }
+            }
+            add(outputFile.absolutePath)
+        }
         val process = ProcessBuilder(command)
-            .redirectErrorStream(false)
+            .redirectErrorStream(true)
             .start()
-
-        var stdoutText = ""
-        var stderrText = ""
-        val outThread = Thread {
-            stdoutText = process.inputStream.bufferedReader().readText()
-        }.apply { isDaemon = true; start() }
-        val errThread = Thread {
-            stderrText = process.errorStream.bufferedReader().readText()
-        }.apply { isDaemon = true; start() }
-
+        val outputText = StringBuilder()
+        val readerThread = Thread {
+            process.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    synchronized(outputText) {
+                        if (outputText.length < 8_000) {
+                            outputText.appendLine(line)
+                        }
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
         try {
-            val finished = waitForProcessCancellable(process, timeoutSeconds = 45)
-            outThread.join(2_000)
-            errThread.join(2_000)
+            val finished = waitForProcessCancellable(process, timeoutSeconds = 10 * 60)
+            readerThread.join(2_000)
             if (!finished) {
                 process.destroyForcibly()
-                error("Timed out while reading video info with yt-dlp.")
+                error("Timed out while merging the video and audio streams.")
             }
             val exitCode = process.exitValue()
-            if (exitCode != 0) {
-                val errorMessage = extractYtDlpError(stderrText)
-                    ?: "yt-dlp exited with code $exitCode."
-                error(errorMessage)
+            if (exitCode != 0 || !outputFile.isFile || outputFile.length() <= 0L) {
+                val details = synchronized(outputText) { outputText.toString().trim() }
+                error(
+                    "FFmpeg could not merge the streams (exit code $exitCode)." +
+                        if (details.isNotBlank()) " $details" else ""
+                )
             }
-            parseProbeJson(stdoutText, credentials.link)
         } catch (e: CancellationException) {
             process.destroyForcibly()
             throw e
-        }
-    }
-
-    fun buildDownloadCommand(
-        tools: ResolvedYtDlpTools,
-        credentials: YtDlpDownloadCredentials,
-        outputTemplate: File,
-        speedLimitBytesPerSec: Long,
-    ): List<String> {
-        return buildList {
-            add(tools.ytDlpExecutable.absolutePath)
-            add("--no-playlist")
-            add("--newline")
-            add("--continue")
-            tools.ffmpegDirectory?.let { dir ->
-                add("--ffmpeg-location")
-                add(dir.absolutePath)
-            }
-            add("-f")
-            add("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b")
-            add("--merge-output-format")
-            add("mp4")
-            if (speedLimitBytesPerSec > 0L) {
-                add("--limit-rate")
-                add(speedLimitBytesPerSec.toString())
-            }
-            add("--progress-template")
-            add("download:$PROGRESS_PREFIX%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.status)s")
-            addHeaderArgs(credentials, this)
-            add("-o")
-            add(outputTemplate.absolutePath)
-            add("--")
-            add(credentials.link)
-        }
-    }
-
-    private fun addHeaderArgs(credentials: YtDlpDownloadCredentials, args: MutableList<String>) {
-        credentials.userAgent?.takeIf { it.isNotBlank() }?.let { ua ->
-            args.add("--user-agent")
-            args.add(ua)
-        }
-        credentials.headers?.forEach { (key, value) ->
-            if (!key.equals("Host", ignoreCase = true) && !key.equals("Content-Length", ignoreCase = true)) {
-                args.add("--add-header")
-                args.add("$key: $value")
-            }
         }
     }
 
@@ -166,49 +199,6 @@ class YtDlpToolsManager(
             process.waitFor(200, TimeUnit.MILLISECONDS)
         }
         return true
-    }
-
-    private fun parseProbeJson(rawJson: String, fallbackUrl: String): YtDlpResponseInfo {
-        val jsonLine = rawJson.lineSequence()
-            .map { it.trim() }
-            .lastOrNull { it.startsWith("{") && it.endsWith("}") }
-            ?: error("yt-dlp did not return video metadata.")
-
-        val obj = json.parseToJsonElement(jsonLine).jsonObject
-        val title = obj["title"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-        val duration = obj["duration"]?.jsonPrimitive?.doubleOrNull
-        val webpageUrl = obj["webpage_url"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: fallbackUrl
-        val contentLength = extractEstimatedSize(obj)
-        return YtDlpResponseInfo(
-            title = title,
-            contentLength = contentLength,
-            duration = duration,
-            webpageUrl = webpageUrl,
-        )
-    }
-
-    private fun extractEstimatedSize(obj: JsonObject): Long {
-        val direct = obj["filesize"]?.jsonPrimitive?.longOrNull
-            ?: obj["filesize_approx"]?.jsonPrimitive?.longOrNull
-        if (direct != null && direct > 0L) {
-            return direct
-        }
-        val requested = obj["requested_formats"]?.jsonArray
-        if (requested != null && requested.isNotEmpty()) {
-            var sum = 0L
-            for (element in requested) {
-                val formatObj = element.jsonObject
-                val partSize = formatObj["filesize"]?.jsonPrimitive?.longOrNull
-                    ?: formatObj["filesize_approx"]?.jsonPrimitive?.longOrNull
-                    ?: 0L
-                if (partSize <= 0L) {
-                    return IDownloadItem.LENGTH_UNKNOWN
-                }
-                sum += partSize
-            }
-            if (sum > 0L) return sum
-        }
-        return IDownloadItem.LENGTH_UNKNOWN
     }
 
     private fun findExecutable(binaryName: String): File? {
@@ -229,22 +219,6 @@ class YtDlpToolsManager(
             }
         }
         return candidates.firstOrNull { it.isFile && (isWindows || it.canExecute()) }
-    }
-
-    private suspend fun downloadYtDlp(): File {
-        val url = when {
-            isWindows -> YTDLP_WINDOWS_URL
-            isMac -> YTDLP_MACOS_URL
-            else -> YTDLP_LINUX_URL
-        }
-        val target = File(toolsDir, ytDlpBinaryName)
-        val temp = File(toolsDir, "$ytDlpBinaryName.tmp")
-        downloadFile(url, temp)
-        temp.tryAtomicMove(target)
-        if (!isWindows) {
-            target.setExecutable(true)
-        }
-        return target
     }
 
     private suspend fun downloadWindowsFfmpeg(): File? {
@@ -314,30 +288,8 @@ class YtDlpToolsManager(
         }
     }
 
-    companion object {
-        const val PROGRESS_PREFIX = "SDM_PROGRESS|"
-        private const val YTDLP_WINDOWS_URL =
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
-        private const val YTDLP_MACOS_URL =
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
-        private const val YTDLP_LINUX_URL =
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
-        private const val FFMPEG_WINDOWS_ZIP_URL =
+    private companion object {
+        const val FFMPEG_WINDOWS_ZIP_URL =
             "https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip"
-
-        fun extractYtDlpError(stderr: String): String? {
-            return stderr.lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .lastOrNull { it.startsWith("ERROR:", ignoreCase = true) }
-                ?: stderr.lineSequence()
-                    .map { it.trim() }
-                    .lastOrNull { it.isNotEmpty() }
-        }
     }
 }
-
-data class ResolvedYtDlpTools(
-    val ytDlpExecutable: File,
-    val ffmpegDirectory: File?,
-)

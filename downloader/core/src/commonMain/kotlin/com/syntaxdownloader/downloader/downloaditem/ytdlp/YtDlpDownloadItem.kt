@@ -29,6 +29,10 @@ data class YtDlpDownloadItem(
     override var password: String? = null,
     override var userAgent: String? = null,
     var duration: Double? = null,
+    /** Maximum video height, null means the default (best up to 1080p). */
+    var videoQualityHeight: Int? = null,
+    /** When true only the audio stream is downloaded. */
+    var audioOnly: Boolean = false,
 ) : IDownloadItem, IYtDlpCredentials {
     override fun copy(
         id: Option<Long>,
@@ -105,6 +109,8 @@ data class YtDlpDownloadItem(
             speedLimit: Long = 0,
             fileChecksum: String? = null,
             duration: Double? = null,
+            videoQualityHeight: Int? = null,
+            audioOnly: Boolean = false,
         ): YtDlpDownloadItem {
             return YtDlpDownloadItem(
                 link = credentials.link,
@@ -125,6 +131,8 @@ data class YtDlpDownloadItem(
                 speedLimit = speedLimit,
                 fileChecksum = fileChecksum,
                 duration = duration,
+                videoQualityHeight = videoQualityHeight,
+                audioOnly = audioOnly,
             )
         }
     }
@@ -158,4 +166,6 @@ fun YtDlpDownloadItem.applyFrom(other: YtDlpDownloadItem) {
     speedLimit = other.speedLimit
     fileChecksum = other.fileChecksum
     duration = other.duration
+    videoQualityHeight = other.videoQualityHeight
+    audioOnly = other.audioOnly
 }

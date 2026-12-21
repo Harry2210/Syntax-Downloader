@@ -5,14 +5,20 @@ const VIDEO_DOWNLOAD_MESSAGE = "syntax-downloader:video-download";
 const handledDownloadIds = new Set();
 const bypassedDownloadUrls = new Set();
 let interceptDownloads = true;
+let disabledSites = [];
 
-chrome.storage.local.get({ interceptDownloads: true }, (settings) => {
+chrome.storage.local.get({ interceptDownloads: true, disabledSites: [] }, (settings) => {
   interceptDownloads = settings.interceptDownloads !== false;
+  disabledSites = Array.isArray(settings.disabledSites) ? settings.disabledSites : [];
 });
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName === "local" && changes.interceptDownloads) {
+  if (areaName !== "local") return;
+  if (changes.interceptDownloads) {
     interceptDownloads = changes.interceptDownloads.newValue !== false;
+  }
+  if (changes.disabledSites) {
+    disabledSites = Array.isArray(changes.disabledSites.newValue) ? changes.disabledSites.newValue : [];
   }
 });
 
@@ -24,14 +30,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== MEDIA_DOWNLOAD_MESSAGE && message?.type !== VIDEO_DOWNLOAD_MESSAGE) return false;
 
   const mediaType = message.mediaType || "video";
-  const isYtDlp = message.sourceType === "ytdlp" || isYouTubeVideoPageUrl(message.url);
+  const isYtDlp = message.sourceType === "ytdlp" || isYouTubePageUrl(message.url);
 
   if (isYtDlp) {
-    if (!isYouTubeVideoPageUrl(message.url)) {
-      sendResponse({ ok: false, error: "This YouTube URL is not a supported video page." });
+    if (!isYouTubePageUrl(message.url)) {
+      sendResponse({ ok: false, error: "This YouTube URL is not a supported page." });
       return false;
     }
-    sendToApp({
+    sendMedia({
       type: "ytdlp",
       link: message.url,
       downloadPage: message.pageUrl,
@@ -48,7 +54,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
-  sendToApp({
+  sendMedia({
     type: "http",
     link: message.url,
     downloadPage: message.pageUrl,
@@ -62,6 +68,67 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true;
 });
 
+// ---------------------------------------------------------------------------
+// Context menu + keyboard shortcut
+// ---------------------------------------------------------------------------
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "sdm-send-media",
+      title: "Send to Syntax-Downloader",
+      contexts: ["video", "audio", "link"]
+    });
+    chrome.contextMenus.create({
+      id: "sdm-send-page",
+      title: "Send this page to Syntax-Downloader",
+      contexts: ["page"]
+    });
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const pageUrl = tab?.url || info.pageUrl || null;
+  if (info.menuItemId === "sdm-send-page") {
+    if (pageUrl) sendPageToApp(pageUrl);
+    return;
+  }
+  const target = info.srcUrl || info.linkUrl;
+  if (!target) return;
+  sendMedia({
+    type: isYouTubePageUrl(target) ? "ytdlp" : "http",
+    link: target,
+    downloadPage: pageUrl,
+    suggestedName: null
+  }).catch((error) => {
+    console.error("Could not send the link to Syntax-Downloader.", error);
+  });
+});
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command !== "send-current-page") return;
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const url = tabs[0]?.url;
+    if (url) sendPageToApp(url);
+  });
+});
+
+function sendPageToApp(url) {
+  if (!isYouTubePageUrl(url)) return Promise.resolve();
+  return sendMedia({
+    type: "ytdlp",
+    link: url,
+    downloadPage: url,
+    suggestedName: null
+  }).catch((error) => {
+    console.error("Could not send the page to Syntax-Downloader.", error);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Download interception
+// ---------------------------------------------------------------------------
+
 function handleDownloadCreated(download) {
   if (!shouldIntercept(download)) return;
   interceptDownload(download);
@@ -70,10 +137,20 @@ function handleDownloadCreated(download) {
 function shouldIntercept(download) {
   if (!interceptDownloads) return false;
   if (!download?.url) return false;
+  if (download.byExtensionId && download.byExtensionId === chrome.runtime.id) return false;
+  if (isSiteDisabled(download.url)) return false;
   if (handledDownloadIds.has(download.id)) return false;
   if (bypassedDownloadUrls.has(download.url)) return false;
   if (!isHttpUrl(download.url) || isYouTubeUrl(download.url)) return false;
   return true;
+}
+
+function isSiteDisabled(value) {
+  try {
+    return disabledSites.includes(new URL(value).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 function interceptDownload(download) {
@@ -144,6 +221,10 @@ function restoreDownload(item) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
 function isHttpUrl(value) {
   try {
     const url = new URL(value);
@@ -169,7 +250,7 @@ function isYouTubeUrl(value) {
   }
 }
 
-function isYouTubeVideoPageUrl(value) {
+function isYouTubePageUrl(value) {
   if (!isHttpUrl(value)) return false;
   try {
     const url = new URL(value);
@@ -187,8 +268,15 @@ function isYouTubeVideoPageUrl(value) {
     }
 
     const path = url.pathname.toLowerCase();
+    const segments = url.pathname.split("/").filter(Boolean);
     if (path === "/watch") return Boolean(url.searchParams.get("v"));
-    return path.startsWith("/shorts/") || path.startsWith("/live/") || path.startsWith("/embed/");
+    if (path === "/playlist") return Boolean(url.searchParams.get("list"));
+    if (path.startsWith("/shorts/") || path.startsWith("/live/") || path.startsWith("/embed/")) {
+      return true;
+    }
+    // Channel pages: /@name, /channel/UC..., /c/name, /user/name
+    if (segments.length >= 1 && segments[0].startsWith("@")) return true;
+    return ["channel", "c", "user"].includes(segments[0]?.toLowerCase()) && segments.length >= 2;
   } catch {
     return false;
   }
@@ -200,6 +288,30 @@ function isAllowedMediaUrl(value, mediaType) {
 
   const path = new URL(value).pathname.toLowerCase();
   return !/\.(m3u8|mpd|m4s|ism|isml)$/.test(path);
+}
+
+// ---------------------------------------------------------------------------
+// Native messaging
+// ---------------------------------------------------------------------------
+
+function showBadge(text, color) {
+  try {
+    chrome.action.setBadgeBackgroundColor({ color });
+    chrome.action.setBadgeText({ text });
+    setTimeout(() => chrome.action.setBadgeText({ text: "" }), 2500);
+  } catch {
+    // Badge is best effort.
+  }
+}
+
+function sendMedia(item) {
+  return sendToApp(item).then(
+    () => showBadge("\u2713", "#2e7d32"),
+    (error) => {
+      showBadge("!", "#c62828");
+      throw error;
+    }
+  );
 }
 
 function sendToApp(item) {

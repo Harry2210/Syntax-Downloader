@@ -206,20 +206,22 @@ class AppComponent(
             DesktopBatchDownloadComponent(
                 ctx = componentContext,
                 onClose = this::closeBatchDownload,
-                importLinks = {
-                    openAddDownloadDialog(
-                        it.mapNotNull {
-                            downloaderInUiRegistry
-                                .bestMatchForThisLink(it)
-                                ?.createMinimumCredentials(it)
-                                ?.let { credentials ->
-                                    AddDownloadCredentialsInUiProps(
-                                        credentials = credentials,
-                                    )
-                                }
-                        }
-
-                    )
+                importLinks = { links ->
+                    scope.launch {
+                        val expandedLinks = downloaderInUiRegistry.expandLinks(links)
+                        openAddDownloadDialog(
+                            expandedLinks.mapNotNull {
+                                downloaderInUiRegistry
+                                    .bestMatchForThisLink(it)
+                                    ?.createMinimumCredentials(it)
+                                    ?.let { credentials ->
+                                        AddDownloadCredentialsInUiProps(
+                                            credentials = credentials,
+                                        )
+                                    }
+                            }
+                        )
+                    }
                 }
             )
         }

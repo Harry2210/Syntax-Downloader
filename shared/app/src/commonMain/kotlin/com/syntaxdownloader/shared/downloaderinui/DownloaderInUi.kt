@@ -53,6 +53,19 @@ abstract class DownloaderInUi<
 
     abstract fun acceptDownloadCredentials(item: IDownloadCredentials): Boolean
     abstract fun supportsThisLink(link: String): Boolean
+
+    /**
+     * True when [link] points to a collection (playlist, channel, ...) that
+     * this downloader can expand into individual downloads.
+     */
+    open fun canExpandLink(link: String): Boolean = false
+
+    /**
+     * Expands a collection link into individual download links. Downloaders
+     * that don't support expansion return the link unchanged.
+     */
+    open suspend fun expandLink(link: String): List<String> = listOf(link)
+
     abstract fun createMinimumCredentials(link: String): TCredentials
     abstract fun createBareDownloadItem(
         credentials: TCredentials,

@@ -6,7 +6,8 @@
     "permissions":  [
                         "downloads",
                         "nativeMessaging",
-                        "storage"
+                        "storage",
+                        "contextMenus"
                     ],
     "host_permissions":  [
                              "\u003call_urls\u003e"
@@ -47,5 +48,13 @@
                                       "gecko":  {
                                                     "id":  "syntax-downloader@example.com"
                                                 }
-                                  }
+                                  },
+    "commands":  {
+                     "send-current-page":  {
+                                               "suggested_key":  {
+                                                                     "default":  "Ctrl+Shift+Y"
+                                                                 },
+                                               "description":  "Send the current YouTube page to Syntax-Downloader"
+                                           }
+                 }
 }

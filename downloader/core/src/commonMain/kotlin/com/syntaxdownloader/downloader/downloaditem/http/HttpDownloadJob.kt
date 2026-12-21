@@ -738,10 +738,11 @@ class HttpDownloadJob(
     private suspend fun saveDownloadItem() {
         itemSaveLock.withLock {
             val copy = downloadItem.copy()
-            if (lastSavedDownloadItem != downloadItem) {
-                listDb.update(downloadItem)
-                lastSavedDownloadItem = copy
-            }
+            if (lastSavedDownloadItem == copy) return
+            // save the immutable snapshot, not the item that may still be
+            // mutated by the download loop while it is serialized
+            listDb.update(copy)
+            lastSavedDownloadItem = copy
         }
     }
 

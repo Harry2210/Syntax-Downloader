@@ -4,17 +4,16 @@ import com.syntaxdownloader.downloader.DownloadManager
 import com.syntaxdownloader.downloader.destination.DownloadDestination
 import com.syntaxdownloader.downloader.downloaditem.DownloadJob
 import com.syntaxdownloader.downloader.downloaditem.DownloadJobExtraConfig
-import com.syntaxdownloader.downloader.downloaditem.DownloadJobStatus
 import com.syntaxdownloader.downloader.downloaditem.DownloadStatus
 import com.syntaxdownloader.downloader.downloaditem.IDownloadItem
 import com.syntaxdownloader.downloader.part.PartDownloadStatus
 import com.syntaxdownloader.downloader.part.RangedPart
 import com.syntaxdownloader.downloader.part.RangedParts
-import com.syntaxdownloader.downloader.utils.ExceptionUtils
+import com.syntaxdownloader.downloader.utils.speedlimiter.SpeedLimiter
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -39,14 +38,7 @@ class YtDlpDownloadJob(
     private val itemSaveLock = Mutex()
     private val partLock = Mutex()
 
-    @Volatile
-    private var activeProcess: Process? = null
-
-    @Volatile
-    private var completedStreamsBytes: Long = 0L
-
-    @Volatile
-    private var currentStreamBytes: Long = 0L
+    private val jobThrottler = SpeedLimiter()
 
     @Volatile
     private var lastSavedDownloadItem: YtDlpDownloadItem? = null
@@ -59,8 +51,6 @@ class YtDlpDownloadJob(
     override suspend fun actualBoot() {
         initializeDestination()
         loadPartState()
-        completedStreamsBytes = getDownloadedSize()
-        currentStreamBytes = 0L
     }
 
     override fun initializeDestination() {
@@ -91,8 +81,6 @@ class YtDlpDownloadJob(
 
     override suspend fun reset() {
         pause()
-        completedStreamsBytes = 0L
-        currentStreamBytes = 0L
         setParts(emptyList())
         destination.cleanUpJunkFiles()
         downloadItem.contentLength = IDownloadItem.LENGTH_UNKNOWN
@@ -119,7 +107,7 @@ class YtDlpDownloadJob(
             onDownloadResuming(isFirstAttempt = true)
             try {
                 destination.prepareFile {}
-                val tools = toolsManager.ensureTools(requireFfmpeg = true)
+                var info = extractInfo()
                 ensureActive()
 
                 val part = ensurePrimaryPart()
@@ -129,27 +117,48 @@ class YtDlpDownloadJob(
                 if (downloadItem.startTime == null) {
                     downloadItem.startTime = System.currentTimeMillis()
                 }
+                info.durationSeconds?.let { downloadItem.duration = it }
+                if (info.estimatedBytes > 0L) {
+                    downloadItem.contentLength = info.estimatedBytes
+                    part.to = info.estimatedBytes - 1L
+                }
                 saveState()
                 onDownloadResumed()
                 startAutoSaver()
 
-                runYtDlpProcess(tools, part, newScope)
-                ensureActive()
+                jobThrottler.bytesPerSecond(downloadItem.speedLimit)
+                val streamDownloader = toolsManager.createStreamDownloader(
+                    listOf(downloadManager.speedLimiter, jobThrottler)
+                )
 
-                val finalFile = destination.findCompletedFile()
-                    ?: error("yt-dlp finished without producing an output video file.")
+                var reExtracted = false
+                var downloaded: DownloadedStreams
+                while (true) {
+                    try {
+                        downloaded = downloadStreams(info, part, streamDownloader)
+                        break
+                    } catch (e: StreamUrlExpiredException) {
+                        // Signed googlevideo URLs expire after a few hours.
+                        // Extract fresh URLs and continue from the saved part
+                        // files instead of failing the download.
+                        if (reExtracted) throw e
+                        reExtracted = true
+                        info = extractInfo()
+                    }
+                }
+
+                val finalFile = assembleOutput(downloaded.info, downloaded.files)
+                destination.stagedOutputFile = finalFile
                 val finalSize = finalFile.length()
                 if (finalSize > 0L) {
                     downloadItem.contentLength = finalSize
                     part.from = 0L
-                    part.to = finalSize - 1
+                    part.to = finalSize - 1L
                     part.current = finalSize
                 }
                 part.statusFlow.update { PartDownloadStatus.Completed }
                 onDownloadFinished()
             } catch (e: Exception) {
-                activeProcess?.destroyForcibly()
-                activeProcess = null
                 parts.forEach {
                     if (!it.isCompleted) {
                         it.statusFlow.update { PartDownloadStatus.IDLE }
@@ -163,6 +172,54 @@ class YtDlpDownloadJob(
                 }
             }
         }.join()
+    }
+
+    private suspend fun extractInfo(): YouTubeVideoInfo {
+        return toolsManager.extractVideo(
+            link = downloadItem.link,
+            maxHeight = downloadItem.videoQualityHeight,
+            audioOnly = downloadItem.audioOnly,
+            headers = downloadItem.headers,
+        )
+    }
+
+    private data class DownloadedStreams(
+        val info: YouTubeVideoInfo,
+        val files: List<File>,
+    )
+
+    private suspend fun downloadStreams(
+        info: YouTubeVideoInfo,
+        part: RangedPart,
+        streamDownloader: YouTubeStreamDownloader,
+    ): DownloadedStreams {
+        val streams = buildList {
+            info.video?.let { add(it) }
+            info.audio?.let { add(it) }
+        }
+        if (streams.isEmpty()) {
+            error("No downloadable stream was found for this video.")
+        }
+        val files = streams.map { streamFile(destination.workDir, it) }
+
+        var completedBytes = 0L
+        streams.forEachIndexed { index, stream ->
+            currentCoroutineContext().ensureActive()
+            val downloaded = streamDownloader.download(
+                url = stream.url,
+                headers = mapOf("User-Agent" to stream.userAgent),
+                targetFile = files[index],
+                expectedLength = stream.contentLength,
+                connectionCount = getConnectionCount(),
+                onProgress = { bytes ->
+                    part.current = completedBytes + bytes
+                    part.statusFlow.update { PartDownloadStatus.ReceivingData }
+                },
+            )
+            completedBytes += downloaded
+            part.current = completedBytes
+        }
+        return DownloadedStreams(info, files)
     }
 
     private fun ensurePrimaryPart(): RangedPart {
@@ -182,116 +239,56 @@ class YtDlpDownloadJob(
         return created
     }
 
-    private fun runYtDlpProcess(
-        tools: ResolvedYtDlpTools,
-        part: RangedPart,
-        activeScope: CoroutineScope,
-    ) {
-        val command = toolsManager.buildDownloadCommand(
-            tools = tools,
-            credentials = YtDlpDownloadCredentials.from(downloadItem),
-            outputTemplate = destination.outputTemplate,
-            speedLimitBytesPerSec = downloadItem.speedLimit,
-        )
-        val process = ProcessBuilder(command)
-            .directory(destination.workDir)
-            .redirectErrorStream(false)
-            .start()
-        activeProcess = process
-
-        val stderrLines = mutableListOf<String>()
-        val stderrThread = Thread {
-            process.errorStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    synchronized(stderrLines) {
-                        if (stderrLines.size > 40) stderrLines.removeAt(0)
-                        stderrLines.add(line)
-                    }
-                }
-            }
-        }.apply {
-            isDaemon = true
-            start()
-        }
-
-        try {
-            process.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    if (!activeScope.isActive) {
-                        process.destroyForcibly()
-                        throw CancellationException()
-                    }
-                    handleStdoutLine(line, part)
-                }
-            }
-            val exitCode = process.waitFor()
-            stderrThread.join(2_000)
-            if (!activeScope.isActive) {
-                throw CancellationException()
-            }
-            if (exitCode != 0) {
-                val stderr = synchronized(stderrLines) { stderrLines.joinToString("\n") }
-                val message = YtDlpToolsManager.extractYtDlpError(stderr)
-                    ?: "yt-dlp failed with exit code $exitCode."
-                error(message)
-            }
-        } finally {
-            if (process.isAlive) {
-                process.destroyForcibly()
-            }
-            if (activeProcess === process) {
-                activeProcess = null
-            }
-        }
+    private fun getConnectionCount(): Int {
+        return downloadItem.preferredConnectionCount
+            ?: downloadManager.settings.defaultThreadCount
     }
 
-    private fun handleStdoutLine(line: String, part: RangedPart) {
-        if (line.startsWith(YtDlpToolsManager.PROGRESS_PREFIX)) {
-            val payload = line.removePrefix(YtDlpToolsManager.PROGRESS_PREFIX)
-            val fields = payload.split('|')
-            if (fields.size < 5) return
+    private fun streamFile(workDir: File, stream: YouTubeStream): File {
+        val extension = when {
+            stream.mimeType.startsWith("audio/mp4") -> "m4a"
+            stream.mimeType.startsWith("audio/") -> "weba"
+            stream.mimeType.startsWith("video/mp4") -> "mp4"
+            else -> "webm"
+        }
+        // The itag is stable across re-extractions, so partial part files are
+        // reused when an expired URL is refreshed.
+        return File(workDir, "stream-${stream.itag}.$extension")
+    }
 
-            val downloaded = fields[0].toLongOrNull() ?: 0L
-            val totalBytes = fields[1].toLongOrNull()?.takeIf { it > 0L }
-            val totalEstimate = fields[2].toLongOrNull()?.takeIf { it > 0L }
-            val status = fields[4].trim()
+    private suspend fun assembleOutput(
+        info: YouTubeVideoInfo,
+        streamFiles: List<File>,
+    ): File {
+        val outputExtension = destination.outputFile.extension.ifBlank { "mp4" }
+        val mergedFile = File(destination.workDir, "output.$outputExtension")
 
-            if (downloaded < currentStreamBytes) {
-                completedStreamsBytes += currentStreamBytes
+        if (info.video == null) {
+            // Audio-only download.
+            val audioFile = streamFiles.first()
+            if (audioFile.extension.equals(outputExtension, ignoreCase = true)) {
+                return audioFile
             }
-            currentStreamBytes = downloaded
-
-            val totalDone = completedStreamsBytes + currentStreamBytes
-            val streamTotal = totalBytes ?: totalEstimate ?: 0L
-            val combinedTotal = completedStreamsBytes + streamTotal
-            val effectiveTotal = maxOf(downloadItem.contentLength, combinedTotal, totalDone)
-            if (effectiveTotal > 0L) {
-                downloadItem.contentLength = effectiveTotal
-                part.to = effectiveTotal - 1L
-            }
-            if (downloaded > 0L) {
-                part.statusFlow.update { PartDownloadStatus.ReceivingData }
-            }
-            part.current = totalDone
-
-            if (status.equals("finished", ignoreCase = true)) {
-                completedStreamsBytes += currentStreamBytes
-                currentStreamBytes = 0L
-            }
-            return
+            toolsManager.muxStreams(audioFile, null, mergedFile)
+            return mergedFile
         }
 
-        if (line.startsWith("[Merger]") || line.startsWith("[Fixup")) {
-            _status.update { DownloadJobStatus.PreparingFile(null) }
+        val videoFile = streamFiles.first()
+        if (info.audio != null) {
+            toolsManager.muxStreams(videoFile, streamFiles[1], mergedFile)
+            return mergedFile
         }
+        if (videoFile.extension.equals(outputExtension, ignoreCase = true)) {
+            return videoFile
+        }
+        toolsManager.muxStreams(videoFile, null, mergedFile)
+        return mergedFile
     }
 
     override suspend fun pause(throwable: Throwable) {
         boot()
         activeDownloadScope?.cancel()
         activeDownloadScope = null
-        activeProcess?.destroyForcibly()
-        activeProcess = null
         parts.forEach {
             if (!it.isCompleted) {
                 it.statusFlow.update { PartDownloadStatus.IDLE }
@@ -334,7 +331,7 @@ class YtDlpDownloadJob(
     fun getParts(): List<RangedPart> = parts.toList()
 
     override fun reloadSettings() {
-        // yt-dlp manages its own connections; speed limit applies on next resume.
+        jobThrottler.bytesPerSecond(downloadItem.speedLimit)
     }
 
     override suspend fun changeConfig(

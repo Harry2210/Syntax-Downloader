@@ -6,6 +6,25 @@
   const observedMedia = new Set();
   const visibleMedia = new Set();
   let animationFrame = 0;
+  let siteEnabled = true;
+
+  function applyDisabledSites(sites) {
+    const disabled = Array.isArray(sites) ? sites : [];
+    siteEnabled = !disabled.includes(location.hostname.toLowerCase());
+    if (!siteEnabled) {
+      Array.from(mediaButtons.keys()).forEach(removeButton);
+    } else {
+      schedulePositionUpdate();
+    }
+  }
+
+  chrome.storage.local.get({ disabledSites: [] }, (settings) => {
+    applyDisabledSites(settings.disabledSites);
+  });
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" || !changes.disabledSites) return;
+    applyDisabledSites(changes.disabledSites.newValue);
+  });
 
   function isYouTubeHost(host) {
     const value = host.toLowerCase();
@@ -67,7 +86,11 @@
       .trim()
       .replace(/[. ]+$/, "");
     if (!cleaned) return null;
-    return /\.mp4$/i.test(cleaned) ? cleaned : `${cleaned}.mp4`;
+    // Keep the name well below the Windows MAX_PATH limits; long titles are
+    // otherwise rejected by the app or the filesystem.
+    const maxLength = 160;
+    const shortened = cleaned.length > maxLength ? cleaned.slice(0, maxLength).trim() : cleaned;
+    return /\.mp4$/i.test(shortened) ? shortened : `${shortened}.mp4`;
   }
 
   function getYouTubeTitle(video) {
@@ -209,29 +232,36 @@
       button.disabled = true;
       button.textContent = "Sending...";
 
-      chrome.runtime.sendMessage({
-        type: messageType,
-        mediaType: host.mediaType,
-        sourceType: host.sourceType || "http",
-        url,
-        pageUrl: location.href,
-        suggestedName: host.suggestedName || null
-      }, (response) => {
-        const error = chrome.runtime.lastError;
-        if (error || !response?.ok) {
-          button.disabled = false;
-          button.textContent = "Try again";
-          button.title = error?.message || response?.error || "Could not send this media to the app.";
-          return;
-        }
+      try {
+        chrome.runtime.sendMessage({
+          type: messageType,
+          mediaType: host.mediaType,
+          sourceType: host.sourceType || "http",
+          url,
+          pageUrl: location.href,
+          suggestedName: host.suggestedName || null
+        }, (response) => {
+          const error = chrome.runtime.lastError;
+          if (error || !response?.ok) {
+            button.disabled = false;
+            button.textContent = "Try again";
+            button.title = error?.message || response?.error || "Could not send this media to the app.";
+            return;
+          }
 
-        button.textContent = "Sent";
-        button.title = "Video added to Syntax-Downloader";
-        window.setTimeout(() => {
-          button.disabled = false;
-          button.textContent = "Download";
-        }, 1800);
-      });
+          button.textContent = "Sent";
+          button.title = "Video added to Syntax-Downloader";
+          window.setTimeout(() => {
+            button.disabled = false;
+            button.textContent = "Download";
+          }, 1800);
+        });
+      } catch (error) {
+        // The extension was reloaded or the message channel is gone.
+        button.disabled = false;
+        button.textContent = "Try again";
+        button.title = String(error?.message || error);
+      }
     });
 
     host.downloadButton = button;
@@ -256,11 +286,13 @@
       rect.right > 0 &&
       rect.left < window.innerWidth;
 
-    if (!visible || document.fullscreenElement === video) return false;
+    if (!visible) return false;
 
     const fullscreenElement = document.fullscreenElement;
-    if (fullscreenElement && fullscreenElement.contains(video)) {
-      fullscreenElement.appendChild(host);
+    if (fullscreenElement && (fullscreenElement === video || fullscreenElement.contains(video))) {
+      if (host.parentElement !== fullscreenElement) {
+        fullscreenElement.appendChild(host);
+      }
       host.style.position = "absolute";
       host.style.left = "auto";
       host.style.right = "10px";
@@ -282,6 +314,10 @@
 
   function updateMedia(video) {
     if (!visibleMedia.has(video)) return;
+    if (!siteEnabled) {
+      removeButton(video);
+      return;
+    }
 
     const source = getMediaSource(video);
     if (!source) {

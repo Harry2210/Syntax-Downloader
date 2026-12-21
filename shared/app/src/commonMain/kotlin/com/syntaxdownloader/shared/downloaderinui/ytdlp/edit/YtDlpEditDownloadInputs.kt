@@ -13,6 +13,8 @@ import com.syntaxdownloader.shared.downloaderinui.edit.EditDownloadCheckerFactor
 import com.syntaxdownloader.shared.downloaderinui.edit.EditDownloadInputs
 import com.syntaxdownloader.shared.downloaderinui.ytdlp.YtDlpItemToCredentialMapper
 import com.syntaxdownloader.shared.downloaderinui.ytdlp.YtDlpLinkChecker
+import com.syntaxdownloader.shared.ui.configurable.item.BooleanConfigurable
+import com.syntaxdownloader.shared.ui.configurable.item.EnumConfigurable
 import com.syntaxdownloader.shared.ui.configurable.item.StringConfigurable
 import com.syntaxdownloader.shared.ui.configurable.item.ToggleableSpeedLimitConfigurable
 import com.syntaxdownloader.shared.util.EmptyStringSource
@@ -66,6 +68,27 @@ class YtDlpEditDownloadInputs(
                 ).asStringSource()
             }
         ),
+        EnumConfigurable<Int?>(
+            title = "Video quality".asStringSource(),
+            description = "Preferred maximum video quality. \"Best\" uses the highest compatible quality.".asStringSource(),
+            backedBy = editedDownloadItem.mapTwoWayStateFlow(
+                map = { it.videoQualityHeight },
+                unMap = { copy(videoQualityHeight = it) }
+            ),
+            itemTitle = {
+                it?.let { height -> "${height}p".asStringSource() } ?: "Best".asStringSource()
+            },
+            possibleValues = listOf(null, 1080, 720, 480, 360),
+        ),
+        BooleanConfigurable(
+            title = "Audio only".asStringSource(),
+            description = "Download only the audio track.".asStringSource(),
+            backedBy = editedDownloadItem.mapTwoWayStateFlow(
+                map = { it.audioOnly },
+                unMap = { copy(audioOnly = it) }
+            ),
+            describe = { if (it) "On".asStringSource() else "Off".asStringSource() },
+        ),
         StringConfigurable(
             Res.string.download_item_settings_user_agent.asStringSource(),
             Res.string.download_item_settings_user_agent_description.asStringSource(),
@@ -81,6 +104,29 @@ class YtDlpEditDownloadInputs(
             backedBy = credentials.mapTwoWayStateFlow(
                 map = { it.downloadPage.orEmpty() },
                 unMap = { copy(downloadPage = it.takeIf { it.isNotEmpty() }) }
+            ),
+            describe = { EmptyStringSource }
+        ),
+        StringConfigurable(
+            title = "Cookies".asStringSource(),
+            description = "Optional. Paste a Cookie header or the path to a cookies.txt file to download age-restricted or account-only videos.".asStringSource(),
+            backedBy = editedDownloadItem.mapTwoWayStateFlow(
+                map = { item ->
+                    item.headers?.entries
+                        ?.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+                        ?.value
+                        .orEmpty()
+                },
+                unMap = { value ->
+                    val newHeaders = headers.orEmpty().toMutableMap()
+                    newHeaders.keys
+                        .filter { it.equals("Cookie", ignoreCase = true) }
+                        .forEach { newHeaders.remove(it) }
+                    if (value.isNotBlank()) {
+                        newHeaders["Cookie"] = value.trim()
+                    }
+                    copy(headers = newHeaders.ifEmpty { null })
+                }
             ),
             describe = { EmptyStringSource }
         ),

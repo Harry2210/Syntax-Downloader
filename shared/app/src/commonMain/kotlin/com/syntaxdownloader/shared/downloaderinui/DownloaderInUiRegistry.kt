@@ -11,6 +11,7 @@ import com.syntaxdownloader.downloader.monitor.CompletedDownloadItemState
 import com.syntaxdownloader.downloader.monitor.DownloadItemStateFactory
 import com.syntaxdownloader.downloader.monitor.ProcessingDownloadItemFactoryInputs
 import com.syntaxdownloader.downloader.monitor.ProcessingDownloadItemState
+import kotlinx.coroutines.CancellationException
 import kotlin.reflect.KClass
 
 typealias TADownloaderInUI = DownloaderInUi<
@@ -68,6 +69,31 @@ class DownloaderInUiRegistry
         return list.firstOrNull {
             it.supportsThisLink(link)
         }
+    }
+
+    /**
+     * Expands playlist/channel links into individual download links using the
+     * downloader that claims the link. Links that can't be expanded (or fail to
+     * expand) are kept as they are.
+     */
+    suspend fun expandLinks(links: List<String>): List<String> {
+        val result = mutableListOf<String>()
+        links.forEach { link ->
+            val downloader = list.firstOrNull { it.canExpandLink(link) }
+            val expanded = if (downloader != null) {
+                try {
+                    downloader.expandLink(link)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    listOf(link)
+                }
+            } else {
+                listOf(link)
+            }
+            result.addAll(expanded)
+        }
+        return result.distinct()
     }
 
     fun getAll(): List<TADownloaderInUI> {
