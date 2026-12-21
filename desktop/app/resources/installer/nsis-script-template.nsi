@@ -98,8 +98,33 @@ FunctionEnd
 ; set language
 !insertmacro MUI_LANGUAGE "English"
 
+; Moves a locked file or directory out of the way so the new files can be
+; written. The old data is removed now if possible, otherwise on next reboot
+; or by the next installer run.
+!macro moveLockedAside relativeName
+    ${If} ${FileExists} "${INSTALL_DIR}\${relativeName}"
+        ClearErrors
+        Rename "${INSTALL_DIR}\${relativeName}" "${INSTALL_DIR}\${relativeName}.old"
+        ${If} ${Errors}
+            DetailPrint "Could not move ${relativeName} aside"
+        ${Else}
+            DetailPrint "Moved locked ${relativeName} aside"
+            RmDir /r "${INSTALL_DIR}\${relativeName}.old"
+            Delete /REBOOTOK "${INSTALL_DIR}\${relativeName}.old"
+        ${EndIf}
+    ${EndIf}
+!macroend
+
 ; a macro clear files to cleanup installation folder
 !macro clearFiles
+    ; leftovers of a previous upgrade where files were locked
+    RmDir /r "${INSTALL_DIR}\app.old"
+    RmDir /r "${INSTALL_DIR}\runtime.old"
+    Delete "${INSTALL_DIR}\${MAIN_BINARY_NAME}.exe.old"
+    Delete "${INSTALL_DIR}\${CLI_BINARY_NAME}.exe.old"
+    Delete "${INSTALL_DIR}\${NATIVE_MESSAGING_HOST_BINARY_NAME}.exe.old"
+    Delete "${INSTALL_DIR}\uninstall.exe.old"
+
     RmDir /r "${INSTALL_DIR}\app"
     RmDir /r "${INSTALL_DIR}\runtime"
     Delete "${INSTALL_DIR}\${MAIN_BINARY_NAME}.exe"
@@ -107,6 +132,17 @@ FunctionEnd
     Delete "${INSTALL_DIR}\${CLI_BINARY_NAME}.exe"
     Delete "${INSTALL_DIR}\${NATIVE_MESSAGING_HOST_BINARY_NAME}.exe"
     Delete "${INSTALL_DIR}\uninstall.exe"
+
+    ; anything that survived is still locked by a running instance: move it
+    ; aside so the new files can be written anyway
+    !insertmacro moveLockedAside "app"
+    !insertmacro moveLockedAside "runtime"
+    !insertmacro moveLockedAside "${MAIN_BINARY_NAME}.exe"
+    !insertmacro moveLockedAside "${MAIN_BINARY_NAME}.ico"
+    !insertmacro moveLockedAside "${CLI_BINARY_NAME}.exe"
+    !insertmacro moveLockedAside "${NATIVE_MESSAGING_HOST_BINARY_NAME}.exe"
+    !insertmacro moveLockedAside "uninstall.exe"
+
     RmDir "${INSTALL_DIR}"
 !macroend
 
@@ -117,14 +153,30 @@ FunctionEnd
 !macro closeProcess executableName
     DetailPrint "Stopping Executable ${executableName}"
 
-    ${If} "$EXEFILE" != "${executableName}"
-        nsExec::ExecToLog 'taskkill /F /IM "${executableName}"'
+    ; The installer may itself be named like the app (both are
+    ; Syntax-Downloader.exe), so we can't kill by name blindly. Kill every
+    ; process with this image name except this installer's own PID.
+    StrCpy $5 "${executableName}" -4 ; process name without .exe
+    System::Call 'kernel32::GetCurrentProcessId() i .R9'
+    IntOp $1 0 + 0
+    ${Do}
+        nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "Get-Process -Name $5 -ErrorAction SilentlyContinue | Where-Object Id -ne $R9 | Stop-Process -Force -ErrorAction SilentlyContinue"'
         Pop $0
-    ${Else}
-        DetailPrint "It seems that installer file name is same as executable name"
-        DetailPrint "Please close app manually"
-        StrCpy $0 "1"
-    ${Endif}
+        Pop $2
+        Sleep 250
+        nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "if (@(Get-Process -Name $5 -ErrorAction SilentlyContinue | Where-Object Id -ne $R9).Count -gt 0) { exit 1 } else { exit 0 }"'
+        Pop $0
+        Pop $2
+        ${If} $0 != 1
+            DetailPrint "${executableName} stopped"
+            ${ExitDo}
+        ${EndIf}
+        IntOp $1 $1 + 250
+        ${If} $1 >= 15000
+            DetailPrint "${executableName} is still running"
+            ${ExitDo}
+        ${EndIf}
+    ${Loop}
 !macroend
 
 ; Function RestorePreviousInstallLocation
@@ -139,12 +191,7 @@ FunctionEnd
     !insertmacro closeProcess "${NATIVE_MESSAGING_HOST_BINARY_NAME}.exe"
     !insertmacro closeProcess "${CLI_BINARY_NAME}.exe"
     !insertmacro closeProcess "${MAIN_BINARY_NAME}.exe"
-
-    ${If} $0 == "0"
-        Sleep 500
-        BringToFront ; when we sleep it seems that window goes down
-        DetailPrint "Current app stopped successfully"
-    ${Endif}
+    Sleep 500
 !macroend
 
 !macro CreateStartMenu
