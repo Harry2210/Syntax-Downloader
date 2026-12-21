@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.syntaxdownloader.shared.util.AppVersion
 import com.syntaxdownloader.shared.util.ui.myColors
 import com.syntaxdownloader.shared.util.ui.theme.myTextSizes
 import com.syntaxdownloader.shared.ui.widget.Text
@@ -16,6 +17,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun AboutPage() {
+    val version = AppVersion.get()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -24,7 +26,7 @@ fun AboutPage() {
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = "Version 2.0.0",
+            text = "Version ${version.major}.${version.minor}.${version.patch}",
             fontSize = myTextSizes.lg,
             color = myColors.onBackground.copy(alpha = 0.7f),
         )
